@@ -1435,16 +1435,45 @@ export class UnitsService {
           throw new Error('Unit Number is required');
         }
 
+        const bedrooms =
+          row.bedrooms !== undefined && row.bedrooms !== '' && row.bedrooms !== 'N/A'
+            ? Number(row.bedrooms)
+            : 1;
+        const rawBedroomIds = Array.isArray(row.bedroomIdentifiers)
+          ? row.bedroomIdentifiers.map((b: any) => String(b).trim()).filter(Boolean)
+          : typeof row.bedroomIdentifiers === 'string' && row.bedroomIdentifiers !== 'N/A'
+          ? row.bedroomIdentifiers
+              .split(',')
+              .map((b: string) => b.trim())
+              .filter(Boolean)
+          : [];
+        const bedroomIdentifiers =
+          rawBedroomIds.length > 0
+            ? rawBedroomIds
+            : Array.from({ length: Math.max(1, bedrooms) }, (_, idx) => `${unitNumber}-${idx + 1}`);
+
+        const rawClassification = String(row.classification || 'Completed').trim();
+        const classification =
+          rawClassification.toLowerCase() === 'new construction' ? 'New Construction' : 'Completed';
+        const gcDeliveredDate =
+          row.gcDeliveredDate && row.gcDeliveredDate !== 'N/A'
+            ? String(row.gcDeliveredDate).trim()
+            : null;
+
         const unit = await this.createUnit(
           {
             propertyId,
             unitNumber,
             floor: row.floor !== undefined && row.floor !== '' && row.floor !== 'N/A' ? Number(row.floor) : 1,
-            bedrooms: row.bedrooms !== undefined && row.bedrooms !== '' && row.bedrooms !== 'N/A' ? Number(row.bedrooms) : 1,
-            bathrooms: row.bathrooms !== undefined && row.bathrooms !== '' && row.bathrooms !== 'N/A' ? Number(row.bathrooms) : 1,
-            squareFeet: row.squareFeet !== undefined && row.squareFeet !== '' && row.squareFeet !== 'N/A' ? Number(row.squareFeet) : null,
-            baseRent: row.baseRent !== undefined && row.baseRent !== '' && row.baseRent !== 'N/A' ? Number(row.baseRent) : 1200,
+            bedrooms,
+            bathrooms: 1,
+            squareFeet: null,
+            baseRent: 1200,
             unitType: row.unitType && row.unitType !== 'N/A' ? String(row.unitType).trim() : null,
+            bedroomIdentifiers,
+            classification,
+            unit_status: classification === 'New Construction' ? 'INACTIVE' : 'ACTIVE',
+            gcDeliveredDate,
             rentalMode: row.rentalMode && row.rentalMode !== 'N/A' ? String(row.rentalMode).trim() : undefined,
             status: 'VACANT',
           },
