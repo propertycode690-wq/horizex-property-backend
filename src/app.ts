@@ -14,13 +14,27 @@ const app: Application = express();
 app.use(helmet());
 
 // 2. CORS Configuration
+const configuredOrigins = String(env.CORS_ORIGIN || '')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+const allowedOrigins = Array.from(
+  new Set([
+    ...configuredOrigins,
+    'https://horizex.netlify.app',
+    'http://localhost:5173',
+    'http://localhost:3000',
+  ])
+);
+
 app.use(
   cors({
     origin: (origin, callback) => {
       // Allow requests with no origin (like mobile apps, curl, or Postman)
       if (!origin) return callback(null, true);
-      const allowedOrigins = [env.CORS_ORIGIN, 'http://localhost:5173', 'http://localhost:3000'];
-      if (allowedOrigins.indexOf(origin) !== -1 || process.env.NODE_ENV !== 'production') {
+      const cleanOrigin = origin.trim().replace(/\/+$/, '');
+      if (allowedOrigins.includes(cleanOrigin) || process.env.NODE_ENV !== 'production') {
         return callback(null, true);
       }
       return callback(new Error('CORS origin policy blocked request'));
