@@ -339,7 +339,7 @@ export class ReportsService {
   /**
    * Retrieve report templates (Strictly saved templates from PostgreSQL AuditLog)
    */
-  static async getTemplates(moduleFilter?: string) {
+  static async getTemplates(moduleFilter?: string, scopedCompanyId?: string | null) {
     const savedLogs = await prisma.auditLog.findMany({
       where: {
         action: 'SAVE_REPORT_TEMPLATE',
@@ -357,6 +357,9 @@ export class ReportsService {
         const id = t.id || log.entityId;
         if (!seenIds.has(id)) {
           seenIds.add(id);
+          if (scopedCompanyId && String(t.companyId || '') !== String(scopedCompanyId)) {
+            return;
+          }
           savedTemplates.push({
             ...t,
             id,
@@ -403,7 +406,21 @@ export class ReportsService {
   /**
    * Delete a saved report template from PostgreSQL AuditLog
    */
-  static async deleteTemplate(templateId: string) {
+  static async deleteTemplate(templateId: string, scopedCompanyId?: string | null, actorUserId?: string) {
+    if (scopedCompanyId) {
+      const existing = await prisma.auditLog.findFirst({
+        where: { entityType: 'ReportTemplate', entityId: templateId },
+        orderBy: { timestamp: 'desc' },
+      });
+      const existingCompId = (existing?.newData as any)?.companyId;
+      if (existing && existingCompId && String(existingCompId) !== String(scopedCompanyId)) {
+        throw new Error('Access denied to delete this report template.');
+      }
+      if (existing && !existingCompId && existing.userId && existing.userId !== actorUserId) {
+        throw new Error('Access denied to delete this report template.');
+      }
+    }
+
     await prisma.auditLog.deleteMany({
       where: {
         entityType: 'ReportTemplate',
@@ -438,20 +455,29 @@ export class ReportsService {
   /**
    * Fetch Report Generation logs from PostgreSQL
    */
-  static async getAuditLogs(limit = 50) {
+  static async getAuditLogs(limit = 50, scopedCompanyId?: string | null) {
     const logs = await prisma.auditLog.findMany({
       where: {
         action: 'REPORT_GENERATION',
         entityType: 'Report',
       },
       orderBy: { timestamp: 'desc' },
-      take: limit,
+      take: scopedCompanyId ? limit * 3 : limit,
       include: {
         user: true,
       },
     });
 
-    return logs.map((log) => {
+    const mapped = logs
+      .filter((log) => {
+        if (!scopedCompanyId) return true;
+        const details = (log.newData as any) || {};
+        const logComp = details.filtersUsed?.companyId || log.user?.companyId;
+        return logComp && String(logComp) === String(scopedCompanyId);
+      })
+      .slice(0, limit);
+
+    return mapped.map((log) => {
       const details = (log.newData as any) || {};
       const userName = log.user ? `${log.user.firstName} ${log.user.lastName}`.trim() : 'Admin User';
       return {

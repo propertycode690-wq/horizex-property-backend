@@ -1,14 +1,28 @@
 import { Request, Response, NextFunction } from 'express';
 import { ReportsService } from './reports.service';
 import { sendSuccess } from '../../utils/apiResponse.util';
+import { AppError } from '../../middlewares/errorHandler';
 
-export const getCustomReport = async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const companyId =
+const getScopedCompanyId = (req: Request): string | null => {
+  const isGlobalAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
+  if (isGlobalAdmin) {
+    const requested =
       (req.query.companyId as string) ||
       (req.body?.companyId as string) ||
       req.user?.effectiveCompanyId ||
       (req.headers['x-company-context'] as string);
+    return requested && requested !== 'all' ? requested : null;
+  }
+  return req.user?.effectiveCompanyId || req.user?.companyId || null;
+};
+
+export const getCustomReport = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const isGlobalAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
+    const companyId = getScopedCompanyId(req);
+    if (!isGlobalAdmin && !companyId) {
+      throw new AppError('Company access required', 403, 'FORBIDDEN');
+    }
 
     const buildingId =
       (req.query.buildingId as string) ||
@@ -22,7 +36,7 @@ export const getCustomReport = async (req: Request, res: Response, next: NextFun
 
     const result = await ReportsService.executeCustomReportQuery({
       module,
-      companyId: companyId && companyId !== 'all' ? companyId : null,
+      companyId,
       buildingId: buildingId && buildingId !== 'all' ? buildingId : null,
       search,
       sortColumn,
@@ -38,7 +52,9 @@ export const getCustomReport = async (req: Request, res: Response, next: NextFun
 export const getReportTemplates = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const module = req.query.module as string | undefined;
-    const templates = await ReportsService.getTemplates(module);
+    const isGlobalAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
+    const scopedCompanyId = isGlobalAdmin ? null : getScopedCompanyId(req);
+    const templates = await ReportsService.getTemplates(module, scopedCompanyId);
     return sendSuccess(res, templates);
   } catch (err) {
     return next(err);
@@ -47,7 +63,11 @@ export const getReportTemplates = async (req: Request, res: Response, next: Next
 
 export const saveReportTemplate = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const saved = await ReportsService.saveTemplate(req.body, req.user?.userId);
+    const companyId = getScopedCompanyId(req);
+    const saved = await ReportsService.saveTemplate(
+      { ...req.body, companyId: companyId || req.body?.companyId || null },
+      req.user?.userId
+    );
     return sendSuccess(res, saved, 201);
   } catch (err) {
     return next(err);
@@ -57,7 +77,9 @@ export const saveReportTemplate = async (req: Request, res: Response, next: Next
 export const deleteReportTemplate = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const id = req.params.id;
-    const result = await ReportsService.deleteTemplate(id);
+    const isGlobalAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
+    const scopedCompanyId = isGlobalAdmin ? null : getScopedCompanyId(req);
+    const result = await ReportsService.deleteTemplate(id, scopedCompanyId, req.user?.userId);
     return sendSuccess(res, result);
   } catch (err) {
     return next(err);
@@ -67,7 +89,13 @@ export const deleteReportTemplate = async (req: Request, res: Response, next: Ne
 export const logReportAudit = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { reportType, filtersUsed, exportType } = req.body;
-    const log = await ReportsService.logAudit(reportType, filtersUsed, exportType, req.user?.userId);
+    const companyId = getScopedCompanyId(req);
+    const log = await ReportsService.logAudit(
+      reportType,
+      { ...(filtersUsed || {}), companyId: companyId || filtersUsed?.companyId || null },
+      exportType,
+      req.user?.userId
+    );
     return sendSuccess(res, log, 201);
   } catch (err) {
     return next(err);
@@ -77,7 +105,9 @@ export const logReportAudit = async (req: Request, res: Response, next: NextFunc
 export const getReportAuditLogs = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 50;
-    const logs = await ReportsService.getAuditLogs(limit);
+    const isGlobalAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
+    const scopedCompanyId = isGlobalAdmin ? null : getScopedCompanyId(req);
+    const logs = await ReportsService.getAuditLogs(limit, scopedCompanyId);
     return sendSuccess(res, logs);
   } catch (err) {
     return next(err);

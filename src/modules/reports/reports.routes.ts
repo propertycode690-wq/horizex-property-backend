@@ -29,16 +29,44 @@ router.put(
 );
 
 // Custom Report Builder Queries
-router.get('/custom-builder', getCustomReport);
-router.post('/custom-builder', getCustomReport);
+router.get(
+  '/custom-builder',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'ADMIN'),
+  getCustomReport
+);
+router.post(
+  '/custom-builder',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'ADMIN'),
+  getCustomReport
+);
 
 // Report Templates
-router.get('/templates', getReportTemplates);
-router.post('/templates', saveReportTemplate);
-router.delete('/templates/:id', deleteReportTemplate);
+router.get(
+  '/templates',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'ADMIN'),
+  getReportTemplates
+);
+router.post(
+  '/templates',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'ADMIN'),
+  saveReportTemplate
+);
+router.delete(
+  '/templates/:id',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ADMIN'),
+  deleteReportTemplate
+);
 
 // Audit Logs
-router.get('/audit-logs', getReportAuditLogs);
-router.post('/audit-logs', logReportAudit);
+router.get(
+  '/audit-logs',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'ADMIN'),
+  getReportAuditLogs
+);
+router.post(
+  '/audit-logs',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'ADMIN'),
+  logReportAudit
+);
 
 export default router;
