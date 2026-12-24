@@ -20,16 +20,9 @@ async function getOwnerPropertyIds(req: Request): Promise<string[]> {
   if (!targetOwnerId) return [];
 
   // Query database for properties where ownerId matches
-  let rows = await prisma.$queryRaw<Array<{ id: string }>>`
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM "Property" WHERE "isActive" = true AND "ownerId" = ${targetOwnerId}
   `;
-
-  if (rows.length === 0 && req.headers['x-owner-id'] && req.headers['x-owner-id'] !== targetOwnerId) {
-    const fallbackId = String(req.headers['x-owner-id']);
-    rows = await prisma.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM "Property" WHERE "isActive" = true AND "ownerId" = ${fallbackId}
-    `;
-  }
 
   return rows.map((r) => r.id);
 }
