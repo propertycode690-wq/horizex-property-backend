@@ -3,12 +3,15 @@ import { EmailService } from './email.service';
 import { sendSuccess } from '../../utils/apiResponse.util';
 
 function resolveCompanyId(req: Request): string | undefined {
+  const isAdmin = req.user?.role === 'ADMIN' || req.user?.role === 'SUPER_ADMIN';
+  if (!isAdmin) {
+    return req.user?.effectiveCompanyId || req.user?.companyId || undefined;
+  }
   const reqComp = (req.query.companyId as string) || (req.headers['x-company-context'] as string) || req.user?.effectiveCompanyId;
   if (reqComp && reqComp !== 'all' && reqComp !== 'null' && reqComp !== 'undefined') {
     return reqComp;
   }
-  const isAdmin = req.user?.role === 'ADMIN' || req.user?.role === 'SUPER_ADMIN';
-  return isAdmin ? undefined : (req.user?.companyId || undefined);
+  return undefined;
 }
 
 export const getTemplates = async (req: Request, res: Response, next: NextFunction) => {
@@ -23,10 +26,11 @@ export const getTemplates = async (req: Request, res: Response, next: NextFuncti
 
 export const createTemplate = async (req: Request, res: Response, next: NextFunction) => {
   try {
+    const isAdmin = req.user?.role === 'ADMIN' || req.user?.role === 'SUPER_ADMIN';
     const companyId = resolveCompanyId(req);
     const template = await EmailService.createTemplate({
       ...req.body,
-      companyId: req.body.companyId || companyId,
+      companyId: isAdmin ? (req.body.companyId || companyId) : companyId,
     });
     return sendSuccess(res, template, 201);
   } catch (err) {
@@ -37,7 +41,9 @@ export const createTemplate = async (req: Request, res: Response, next: NextFunc
 export const updateTemplate = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
-    const template = await EmailService.updateTemplate(id, req.body);
+    const isAdmin = req.user?.role === 'ADMIN' || req.user?.role === 'SUPER_ADMIN';
+    const scopedCompanyId = isAdmin ? undefined : resolveCompanyId(req);
+    const template = await EmailService.updateTemplate(id, req.body, scopedCompanyId);
     return sendSuccess(res, template);
   } catch (err) {
     return next(err);
@@ -47,7 +53,9 @@ export const updateTemplate = async (req: Request, res: Response, next: NextFunc
 export const deleteTemplate = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
-    await EmailService.deleteTemplate(id);
+    const isAdmin = req.user?.role === 'ADMIN' || req.user?.role === 'SUPER_ADMIN';
+    const scopedCompanyId = isAdmin ? undefined : resolveCompanyId(req);
+    await EmailService.deleteTemplate(id, scopedCompanyId);
     return sendSuccess(res, { message: 'Email template deleted successfully' });
   } catch (err) {
     return next(err);
@@ -65,7 +73,8 @@ export const getSignature = async (req: Request, res: Response, next: NextFuncti
 
 export const sendBulk = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const companyId = req.body.companyId || resolveCompanyId(req);
+    const isAdmin = req.user?.role === 'ADMIN' || req.user?.role === 'SUPER_ADMIN';
+    const companyId = isAdmin ? (req.body.companyId || resolveCompanyId(req)) : resolveCompanyId(req);
     const result = await EmailService.sendBulk(req.body, companyId, req.user?.userId);
     return sendSuccess(res, result);
   } catch (err) {
@@ -89,7 +98,9 @@ export const getHistory = async (req: Request, res: Response, next: NextFunction
 export const getLogById = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
-    const log = await EmailService.getLogById(id);
+    const isAdmin = req.user?.role === 'ADMIN' || req.user?.role === 'SUPER_ADMIN';
+    const scopedCompanyId = isAdmin ? undefined : resolveCompanyId(req);
+    const log = await EmailService.getLogById(id, scopedCompanyId);
     return sendSuccess(res, log);
   } catch (err) {
     return next(err);
@@ -99,7 +110,9 @@ export const getLogById = async (req: Request, res: Response, next: NextFunction
 export const resendEmail = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
-    const result = await EmailService.resendEmail(id, req.user?.userId);
+    const isAdmin = req.user?.role === 'ADMIN' || req.user?.role === 'SUPER_ADMIN';
+    const scopedCompanyId = isAdmin ? undefined : resolveCompanyId(req);
+    const result = await EmailService.resendEmail(id, req.user?.userId, scopedCompanyId);
     return sendSuccess(res, result);
   } catch (err) {
     return next(err);

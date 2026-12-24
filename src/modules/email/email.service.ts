@@ -148,11 +148,11 @@ export class EmailService {
     type?: string;
     language?: string;
     documentIds?: string[];
-  }): Promise<EmailTemplateItem> {
+  }, scopedCompanyId?: string): Promise<EmailTemplateItem> {
     try {
       const docIds = data.documentIds ? JSON.stringify(data.documentIds) : null;
 
-      const result: any[] = await prisma.$queryRawUnsafe(`
+      let query = `
         UPDATE "EmailTemplate"
         SET "name" = COALESCE($1, "name"),
             "subject" = COALESCE($2, "subject"),
@@ -162,16 +162,23 @@ export class EmailService {
             "documentIds" = CASE WHEN $6::jsonb IS NOT NULL THEN $6::jsonb ELSE "documentIds" END,
             "updatedAt" = NOW()
         WHERE "id" = $7 AND "isActive" = TRUE
-        RETURNING id, name, subject, body, type, language, "documentIds", "companyId", "createdAt", "updatedAt"
-      `,
+      `;
+      const params: any[] = [
         data.name || null,
         data.subject || null,
         data.body || null,
         data.type || null,
         data.language || null,
         docIds,
-        id
-      );
+        id,
+      ];
+      if (scopedCompanyId) {
+        query += ` AND "companyId" = $8`;
+        params.push(scopedCompanyId);
+      }
+      query += ` RETURNING id, name, subject, body, type, language, "documentIds", "companyId", "createdAt", "updatedAt"`;
+
+      const result: any[] = await prisma.$queryRawUnsafe(query, ...params);
 
       if (!result || result.length === 0) {
         throw new AppError('Email template not found', 404, 'NOT_FOUND');
@@ -198,15 +205,19 @@ export class EmailService {
     }
   }
 
-  static async deleteTemplate(id: string): Promise<boolean> {
+  static async deleteTemplate(id: string, scopedCompanyId?: string): Promise<boolean> {
     try {
-      await prisma.$executeRawUnsafe(`
-        UPDATE "EmailTemplate"
-        SET "isActive" = FALSE, "updatedAt" = NOW()
-        WHERE "id" = $1
-      `, id);
+      const query = scopedCompanyId
+        ? `UPDATE "EmailTemplate" SET "isActive" = FALSE, "updatedAt" = NOW() WHERE "id" = $1 AND "companyId" = $2`
+        : `UPDATE "EmailTemplate" SET "isActive" = FALSE, "updatedAt" = NOW() WHERE "id" = $1`;
+      const params = scopedCompanyId ? [id, scopedCompanyId] : [id];
+      const count = await prisma.$executeRawUnsafe(query, ...params);
+      if (scopedCompanyId && count === 0) {
+        throw new AppError('Email template not found or access denied', 404, 'NOT_FOUND');
+      }
       return true;
-    } catch (err) {
+    } catch (err: any) {
+      if (err instanceof AppError) throw err;
       console.error('Error deleting email template:', err);
       throw new AppError('Failed to delete email template', 500, 'DB_ERROR');
     }
@@ -246,37 +257,46 @@ export class EmailService {
     let subject = data.customSubject || 'Notice from Horizex Property Management';
     let body = data.customBody || '<p>Dear Resident, please review the attached communication.</p>';
 
+    let templateDocIds: string[] = [];
     if (data.templateId) {
       try {
         const tmpl: any[] = await prisma.$queryRawUnsafe(`
-          SELECT name, subject, body FROM "EmailTemplate" WHERE "id" = $1 LIMIT 1
+          SELECT name, subject, body, "documentIds" FROM "EmailTemplate" WHERE "id" = $1 LIMIT 1
         `, data.templateId);
         if (tmpl.length > 0) {
           templateName = tmpl[0].name;
           if (!data.customSubject) subject = tmpl[0].subject;
           if (!data.customBody) body = tmpl[0].body;
+          const rawDocIds = tmpl[0].documentIds;
+          const parsedDocIds = typeof rawDocIds === 'string' ? JSON.parse(rawDocIds) : rawDocIds;
+          if (Array.isArray(parsedDocIds)) {
+            templateDocIds = parsedDocIds.filter(Boolean);
+          }
         }
       } catch (e) {
         // ignore
       }
     }
 
-    // 2. Attachments check
+    // 2. Attachments check (combine template + manual attachment IDs)
+    const allAttachmentIds = Array.from(
+      new Set([...(templateDocIds || []), ...(data.manualAttachmentIds || [])].filter(Boolean))
+    );
     let hasAttachments = false;
     let attachmentNames: string[] = [];
     let mailAttachments: Array<{ filename: string; path: string }> = [];
-    if (data.manualAttachmentIds && data.manualAttachmentIds.length > 0) {
+    if (allAttachmentIds.length > 0) {
       hasAttachments = true;
       try {
         const docs: any[] = await prisma.$queryRawUnsafe(`
           SELECT name, "fileUrl" FROM "Document" WHERE id = ANY($1::text[])
-        `, data.manualAttachmentIds);
+        `, allAttachmentIds);
         attachmentNames = docs.map((d) => d.name);
         mailAttachments = docs
           .filter((d) => d.fileUrl && String(d.fileUrl).startsWith('http'))
           .map((d) => ({ filename: d.name || 'attachment', path: d.fileUrl }));
       } catch (e) {
-        attachmentNames = data.manualAttachmentIds.map((id) => `Attachment_${id.slice(0, 5)}`);
+        attachmentNames = allAttachmentIds.map((id) => `Attachment_${id.slice(0, 5)}`);
       }
     }
 
@@ -335,7 +355,7 @@ export class EmailService {
             },
           },
           invoices: {
-            where: { status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE'] as any } },
+            where: { status: { in: ['UNPAID', 'PARTIALLY_PAID', 'OVERDUE'] as any } },
             select: { amountDue: true, amountPaid: true },
           },
         };
@@ -478,7 +498,7 @@ export class EmailService {
           JSON.stringify(attachmentNames),
           adminSenderId,
           companyId || null,
-          data.buildingId || null
+          (rec as any).propertyId || data.buildingId || null
         );
       } catch (err) {
         console.error('Error inserting EmailLog for recipient:', rec.id, err);
@@ -615,16 +635,23 @@ export class EmailService {
     }
   }
 
-  static async getLogById(id: string) {
+  static async getLogById(id: string, scopedCompanyId?: string) {
     try {
-      const logs: any[] = await prisma.$queryRawUnsafe(`
+      let query = `
         SELECT id, subject, body, recipient, "recipientName", "recipientUserId",
                "recipientType", "templateId", "templateName", status, "hasAttachments",
-               "attachmentNames", "sentAt", "createdAt"
+               "attachmentNames", "companyId", "buildingId", "sentAt", "createdAt"
         FROM "EmailLog"
         WHERE id = $1
-        LIMIT 1
-      `, id);
+      `;
+      const params: any[] = [id];
+      if (scopedCompanyId) {
+        query += ` AND "companyId" = $2`;
+        params.push(scopedCompanyId);
+      }
+      query += ` LIMIT 1`;
+
+      const logs: any[] = await prisma.$queryRawUnsafe(query, ...params);
 
       if (!logs || logs.length === 0) {
         throw new AppError('Email log not found', 404, 'NOT_FOUND');
@@ -646,6 +673,8 @@ export class EmailService {
         emailTemplate: {
           name: l.templateName || 'Manual',
         },
+        companyId: l.companyId || null,
+        buildingId: l.buildingId || null,
         status: l.status || 'SENT',
       };
     } catch (err: any) {
@@ -655,24 +684,37 @@ export class EmailService {
     }
   }
 
-  static async resendEmail(id: string, senderUserId?: string) {
-    const original = await this.getLogById(id);
+  static async resendEmail(id: string, senderUserId?: string, scopedCompanyId?: string) {
+    const original = await this.getLogById(id, scopedCompanyId);
     const newLogId = `elog-${crypto.randomUUID().slice(0, 8)}`;
+
+    let resendAttachments: Array<{ filename: string; path: string }> = [];
+    if (original.hasAttachments && Array.isArray(original.attachmentNames) && original.attachmentNames.length > 0) {
+      try {
+        const docs: any[] = await prisma.$queryRawUnsafe(`
+          SELECT name, "fileUrl" FROM "Document" WHERE name = ANY($1::text[])
+        `, original.attachmentNames);
+        resendAttachments = docs
+          .filter((d) => d.fileUrl && String(d.fileUrl).startsWith('http'))
+          .map((d) => ({ filename: d.name || 'attachment', path: d.fileUrl }));
+      } catch {}
+    }
 
     try {
       await sendMail({
         to: original.recipient,
         subject: original.subject,
         html: original.body,
+        attachments: resendAttachments.length > 0 ? resendAttachments : undefined,
       });
 
       await prisma.$executeRawUnsafe(`
         INSERT INTO "EmailLog" (
           "id", "subject", "body", "recipient", "recipientName",
           "templateName", "status", "hasAttachments", "attachmentNames",
-          "senderId", "sentAt", "createdAt"
+          "senderId", "companyId", "buildingId", "sentAt", "createdAt"
         )
-        VALUES ($1, $2, $3, $4, $5, $6, 'SENT', $7, $8::jsonb, $9, NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, 'SENT', $7, $8::jsonb, $9, $10, $11, NOW(), NOW())
       `,
         newLogId,
         original.subject,
@@ -682,7 +724,9 @@ export class EmailService {
         original.emailTemplate?.name || 'Manual',
         original.hasAttachments,
         JSON.stringify(original.attachmentNames || []),
-        senderUserId || null
+        senderUserId || null,
+        original.companyId || scopedCompanyId || null,
+        original.buildingId || null
       );
 
       return {
@@ -697,9 +741,9 @@ export class EmailService {
           INSERT INTO "EmailLog" (
             "id", "subject", "body", "recipient", "recipientName",
             "templateName", "status", "hasAttachments", "attachmentNames",
-            "senderId", "sentAt", "createdAt"
+            "senderId", "companyId", "buildingId", "sentAt", "createdAt"
           )
-          VALUES ($1, $2, $3, $4, $5, $6, 'FAILED', $7, $8::jsonb, $9, NOW(), NOW())
+          VALUES ($1, $2, $3, $4, $5, $6, 'FAILED', $7, $8::jsonb, $9, $10, $11, NOW(), NOW())
         `,
           newLogId,
           original.subject,
@@ -709,7 +753,9 @@ export class EmailService {
           original.emailTemplate?.name || 'Manual',
           original.hasAttachments,
           JSON.stringify(original.attachmentNames || []),
-          senderUserId || null
+          senderUserId || null,
+          original.companyId || scopedCompanyId || null,
+          original.buildingId || null
         );
       } catch {}
       throw new AppError(err?.message || 'Failed to resend email', 500, 'EMAIL_SEND_FAILED');

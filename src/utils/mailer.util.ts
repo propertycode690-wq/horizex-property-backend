@@ -9,36 +9,56 @@ export interface SendMailOptions {
   attachments?: Array<{ filename: string; path: string }>;
 }
 
-const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
+let cachedTransporter: Transporter | null = null;
+let cachedConfigKey = '';
+
+function getTransporter(): { transporter: Transporter; from: string } {
+  const host = (process.env.SMTP_HOST || '').trim();
+  const port = Number(process.env.SMTP_PORT || 465);
+  const user = (process.env.SMTP_USER || '').trim();
+  const pass = (process.env.SMTP_PASS || '').trim();
+  const from = (process.env.SMTP_FROM || user).trim();
+
+  if (!host || !user || !pass) {
+    throw new Error('SMTP is not configured. Please set BREVO_API_KEY or SMTP_HOST, SMTP_USER, and SMTP_PASS in .env.');
+  }
+
+  const key = `${host}:${port}:${user}:${pass}`;
+  if (!cachedTransporter || cachedConfigKey !== key) {
+    cachedTransporter = nodemailer.createTransport({
+      host,
+      port,
+      secure: port === 465,
+      auth: { user, pass },
+    });
+    cachedConfigKey = key;
+  }
+
+  return { transporter: cachedTransporter, from };
+}
 
 function parseSender(rawFrom: string): { name: string; email: string } {
-  const match = rawFrom.match(/^(?:"?([^"<]*)"?\s*)?<([^>]+)>$/);
+  const trimmed = rawFrom.trim();
+  const match = trimmed.match(/^(.*)<([^>]+)>$/);
   if (match) {
     return {
-      name: (match[1] || '').trim() || 'Horizex Real Estate',
+      name: match[1].trim().replace(/^"|"$/g, '') || 'Horizex Real Estate',
       email: match[2].trim(),
     };
   }
   return {
     name: 'Horizex Real Estate',
-    email: rawFrom.trim(),
+    email: trimmed,
   };
 }
 
-export async function sendMail(options: SendMailOptions): Promise<{ messageId: string }> {
-  const apiKey = (process.env.BREVO_API_KEY || '').trim();
-  if (!apiKey || apiKey === 'PASTE_YOUR_BREVO_API_KEY_HERE') {
-    throw new Error('Brevo is not configured. Please set BREVO_API_KEY in .env.');
-  }
-
-  const rawFrom = (process.env.BREVO_SENDER_EMAIL || process.env.SMTP_FROM || '').trim();
-  if (!rawFrom) {
-    throw new Error('Brevo sender email is not configured. Please set SMTP_FROM in .env.');
-  }
-
-  const sender = parseSender(rawFrom);
-
-  const payload: Record<string, unknown> = {
+async function sendViaBrevoApi(
+  apiKey: string,
+  fromRaw: string,
+  options: SendMailOptions
+): Promise<{ messageId: string }> {
+  const sender = parseSender(fromRaw);
+  const payload: Record<string, any> = {
     sender,
     to: [{ email: options.to }],
     subject: options.subject,
@@ -46,34 +66,63 @@ export async function sendMail(options: SendMailOptions): Promise<{ messageId: s
   };
 
   if (options.attachments && options.attachments.length > 0) {
-    payload.attachment = await Promise.all(
-      options.attachments.map(async (att) => {
-        if (/^https?:\/\//i.test(att.path)) {
-          return { name: att.filename, url: att.path };
+    const resolvedAttachments: Array<{ name: string; content?: string; url?: string }> = [];
+    for (const att of options.attachments) {
+      try {
+        if (att.path && att.path.startsWith('http')) {
+          const resp = await fetch(att.path);
+          if (resp.ok) {
+            const buf = Buffer.from(await resp.arrayBuffer());
+            resolvedAttachments.push({
+              name: att.filename || 'attachment',
+              content: buf.toString('base64'),
+            });
+          }
         }
-        const content = (await fs.promises.readFile(att.path)).toString('base64');
-        return { name: att.filename, content };
-      })
-    );
+      } catch {
+        // skip unreachable attachment
+      }
+    }
+    if (resolvedAttachments.length > 0) {
+      payload.attachment = resolvedAttachments;
+    }
   }
 
-  const response = await fetch(BREVO_API_URL, {
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
     headers: {
-      accept: 'application/json',
       'api-key': apiKey,
-      'content-type': 'application/json',
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
     },
     body: JSON.stringify(payload),
   });
 
-  const data = (await response.json().catch(() => ({}))) as { messageId?: string; message?: string; code?: string };
-
-  if (!response.ok) {
-    throw new Error(`Brevo API error (${response.status}): ${data.message || data.code || response.statusText}`);
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.message || `Brevo API failed (${res.status})`);
   }
 
-  return { messageId: data.messageId || '' };
+  return { messageId: data?.messageId || `brevo-${Date.now()}` };
+}
+
+export async function sendMail(options: SendMailOptions): Promise<{ messageId: string }> {
+  const brevoKey = (process.env.BREVO_API_KEY || '').trim();
+  const fromEmail = (process.env.SMTP_FROM || process.env.SMTP_USER || '').trim();
+
+  if (brevoKey && fromEmail) {
+    return sendViaBrevoApi(brevoKey, fromEmail, options);
+  }
+
+  const { transporter, from } = getTransporter();
+  const info = await transporter.sendMail({
+    from: from.includes('<') ? from : `Horizex Real Estate <${from}>`,
+    to: options.to,
+    subject: options.subject,
+    html: options.html,
+    ...(options.attachments && options.attachments.length > 0 ? { attachments: options.attachments } : {}),
+  });
+  return { messageId: info.messageId };
 }
 
 export interface PortalInviteOptions {
