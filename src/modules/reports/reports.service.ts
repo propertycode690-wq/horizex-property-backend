@@ -230,38 +230,76 @@ export class ReportsService {
       }
 
       case 'Payroll': {
-        const where: any = {};
-        if (targetCompanyId) {
-          where.user = { companyId: targetCompanyId };
+        const payrollNotes = await prisma.note.findMany({
+          where: { targetType: 'PAYROLL_RUN' },
+          orderBy: { createdAt: 'desc' },
+        });
+
+        const parsedRuns = payrollNotes
+          .map((n) => {
+            try {
+              return JSON.parse(n.content);
+            } catch {
+              return null;
+            }
+          })
+          .filter((item): item is Record<string, any> => {
+            if (!item) return false;
+            if (targetCompanyId && String(item.companyId || '') !== String(targetCompanyId)) {
+              return false;
+            }
+            return true;
+          });
+
+        if (parsedRuns.length > 0) {
+          rows = parsedRuns.map((run) => {
+            const grossAmount = Number(run.grossPay ?? run.grossAmount ?? 0);
+            const deductions = Number(run.totalDeductions ?? run.deductions ?? 0);
+            const netAmount = Number(run.netPay ?? run.netAmount ?? Math.max(0, grossAmount - deductions));
+
+            return {
+              employeeName: run.employeeName || 'Staff Member',
+              department: run.department || 'Operations',
+              grossAmount,
+              deductions,
+              netAmount,
+              payrollMonth: run.payrollMonth || new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
+            };
+          });
+        } else {
+          const where: any = {};
+          if (targetCompanyId) {
+            where.user = { companyId: targetCompanyId };
+          }
+
+          const staffProfiles = await prisma.staffProfile.findMany({
+            where,
+            include: {
+              user: true,
+              clockLogs: true,
+            },
+          });
+
+          const currentMonth = new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+
+          rows = staffProfiles.map((s) => {
+            const employeeName = s.user ? `${s.user.firstName} ${s.user.lastName}`.trim() : 'Staff Member';
+            const hourlyRate = Number(s.hourlyRate || 0);
+            const totalHours = s.clockLogs.reduce((sum, cl) => sum + Number(cl.totalHours || 0), 0);
+            const grossAmount = Math.round(hourlyRate * totalHours * 100) / 100;
+            const deductions = 0;
+            const netAmount = grossAmount;
+
+            return {
+              employeeName,
+              department: s.department || 'Operations',
+              grossAmount,
+              deductions,
+              netAmount,
+              payrollMonth: currentMonth,
+            };
+          });
         }
-
-        const staffProfiles = await prisma.staffProfile.findMany({
-          where,
-          include: {
-            user: true,
-            clockLogs: true,
-          },
-        });
-
-        const currentMonth = new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
-
-        rows = staffProfiles.map((s) => {
-          const employeeName = s.user ? `${s.user.firstName} ${s.user.lastName}`.trim() : 'Staff Member';
-          const hourlyRate = Number(s.hourlyRate || 25);
-          const totalHours = s.clockLogs.reduce((sum, cl) => sum + Number(cl.totalHours || 0), 0) || 80;
-          const grossAmount = Math.round(hourlyRate * totalHours);
-          const deductions = Math.round(grossAmount * 0.18);
-          const netAmount = grossAmount - deductions;
-
-          return {
-            employeeName,
-            department: s.department || 'Operations',
-            grossAmount,
-            deductions,
-            netAmount,
-            payrollMonth: currentMonth,
-          };
-        });
         break;
       }
 

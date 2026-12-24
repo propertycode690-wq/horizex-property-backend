@@ -968,9 +968,16 @@ router.get('/reports', async (req: Request, res: Response) => {
               id: `inv-${inv.id}`,
               property: p.name,
               date: invDate.toISOString().split('T')[0],
-              type: inv.category === 'RENT' ? 'RENT PAYMENT' : (inv.category || 'PAYMENT'),
+              type:
+                amtPaid > 0
+                  ? inv.category === 'RENT'
+                    ? 'RENT PAYMENT'
+                    : inv.category || 'PAYMENT'
+                  : inv.category === 'RENT'
+                  ? 'RENT INVOICE (UNPAID)'
+                  : `${inv.category || 'CHARGE'} (UNPAID)`,
               category: `${inv.category || 'Charge'} (Unit ${u.unitNumber})`,
-              amount: amtPaid > 0 ? amtPaid : amtDue,
+              amount: amtPaid,
               gross: amtDue,
               deductions: Math.max(0, amtDue - amtPaid),
               net: amtPaid,
