@@ -284,45 +284,140 @@ export class EmailService {
     let failedCount = 0;
     const adminSenderId = senderUserId || '13445edb-cdc2-475b-81c8-d8750e17ffa9';
 
+    const now = new Date();
+    const currentMonth = now.toLocaleString('en-US', { month: 'long' });
+    const currentYear = String(now.getFullYear());
+    const portalBaseUrl = (process.env.CORS_ORIGIN || 'http://localhost:5173')
+      .split(',')[0]
+      .trim()
+      .replace(/\/$/, '');
+    const portalLink = `${portalBaseUrl}/login`;
+
+    const formatCurrency = (val: unknown) =>
+      `$${Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+    const applyPlaceholders = (text: string, vars: Record<string, string>) =>
+      text.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (full, rawKey: string) => {
+        const key = rawKey.toLowerCase();
+        return key in vars ? vars[key] : full;
+      });
+
     for (const rec of rawRecipients) {
       let email = rec.email?.trim();
       let name = rec.name?.trim() || 'Resident';
+      let firstName = '';
+      let lastName = '';
+      let buildingName = '';
+      let unitNumber = '';
+      let rentAmount = '$0.00';
+      let outstandingBalance = '$0.00';
+      let leaseEndDate = '';
+      let depositBalance = '$0.00';
 
-      if ((!email || !email.includes('@')) && rec.id) {
-        try {
-          const tenant = await prisma.tenant.findUnique({
-            where: { id: rec.id },
-            select: { email: true, firstName: true, lastName: true },
-          });
-          if (tenant?.email) {
-            email = tenant.email.trim();
-            name = `${tenant.firstName || ''} ${tenant.lastName || ''}`.trim() || name;
-          } else {
-            const user = await prisma.user.findUnique({
-              where: { id: rec.id },
-              select: { email: true, firstName: true, lastName: true },
-            });
-            if (user?.email) {
-              email = user.email.trim();
-              name = `${user.firstName || ''} ${user.lastName || ''}`.trim() || name;
-            }
+      try {
+        const tenantSelect = {
+          email: true,
+          firstName: true,
+          lastName: true,
+          leases: {
+            orderBy: [{ isActive: 'desc' as const }, { createdAt: 'desc' as const }],
+            take: 1,
+            select: {
+              rentAmount: true,
+              endDate: true,
+              depositAmount: true,
+              unit: {
+                select: {
+                  unitNumber: true,
+                  property: { select: { name: true } },
+                },
+              },
+            },
+          },
+          invoices: {
+            where: { status: { in: ['UNPAID', 'PARTIAL', 'OVERDUE'] as any } },
+            select: { amountDue: true, amountPaid: true },
+          },
+        };
+
+        const tenant = rec.id
+          ? await prisma.tenant.findUnique({ where: { id: rec.id }, select: tenantSelect })
+          : email
+            ? await prisma.tenant.findUnique({ where: { email }, select: tenantSelect })
+            : null;
+
+        if (tenant) {
+          if (!email && tenant.email) email = tenant.email.trim();
+          firstName = (tenant.firstName || '').trim();
+          lastName = (tenant.lastName || '').trim();
+          name = `${firstName} ${lastName}`.trim() || name;
+
+          const activeLease = tenant.leases?.[0];
+          if (activeLease) {
+            buildingName = activeLease.unit?.property?.name || '';
+            unitNumber = activeLease.unit?.unitNumber || '';
+            rentAmount = formatCurrency(activeLease.rentAmount);
+            depositBalance = formatCurrency(activeLease.depositAmount);
+            leaseEndDate = activeLease.endDate
+              ? new Date(activeLease.endDate).toLocaleDateString('en-US', {
+                  year: 'numeric',
+                  month: 'short',
+                  day: 'numeric',
+                })
+              : '';
           }
-        } catch (_) {}
-      }
+
+          const totalDue = (tenant.invoices || []).reduce(
+            (sum, inv) => sum + Math.max(0, Number(inv.amountDue) - Number(inv.amountPaid)),
+            0
+          );
+          outstandingBalance = formatCurrency(totalDue);
+        } else {
+          const userSelect = { email: true, firstName: true, lastName: true };
+          const user = rec.id
+            ? await prisma.user.findUnique({ where: { id: rec.id }, select: userSelect })
+            : email
+              ? await prisma.user.findUnique({ where: { email }, select: userSelect })
+              : null;
+
+          if (user) {
+            if (!email && user.email) email = user.email.trim();
+            firstName = (user.firstName || '').trim();
+            lastName = (user.lastName || '').trim();
+            name = `${firstName} ${lastName}`.trim() || name;
+          }
+        }
+      } catch (_) {}
 
       if (!email || !email.includes('@')) {
         failedCount += 1;
         continue;
       }
 
-      // Personalize subject & body
-      const personalizedSubject = subject
-        .replace(/\{\{first_name\}\}/gi, name.split(' ')[0] || 'Resident')
-        .replace(/\{\{recipient_name\}\}/gi, name);
+      const resolvedFirstName = firstName || name.split(' ')[0] || 'Resident';
+      const resolvedLastName = lastName || name.split(' ').slice(1).join(' ');
 
-      const rawPersonalizedBody = body
-        .replace(/\{\{first_name\}\}/gi, name.split(' ')[0] || 'Resident')
-        .replace(/\{\{recipient_name\}\}/gi, name);
+      const placeholderVars: Record<string, string> = {
+        name,
+        recipient_name: name,
+        tenantfullname: name,
+        first_name: resolvedFirstName,
+        tenantfirstname: resolvedFirstName,
+        tenantlastname: resolvedLastName,
+        link: portalLink,
+        buildingname: buildingName,
+        unitnumber: unitNumber,
+        rentamount: rentAmount,
+        outstandingbalance: outstandingBalance,
+        leaseenddate: leaseEndDate,
+        depositbalance: depositBalance,
+        month: currentMonth,
+        year: currentYear,
+      };
+
+      // Personalize subject & body
+      const personalizedSubject = applyPlaceholders(subject, placeholderVars);
+      const rawPersonalizedBody = applyPlaceholders(body, placeholderVars);
 
       let personalizedBody = rawPersonalizedBody;
       if (!personalizedBody.includes('<!DOCTYPE') && !personalizedBody.includes('<html') && !personalizedBody.includes('email-wrapper')) {
