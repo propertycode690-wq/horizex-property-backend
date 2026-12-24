@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { ReportsService } from './reports.service';
 import { sendSuccess } from '../../utils/apiResponse.util';
 import { AppError } from '../../middlewares/errorHandler';
+import { prisma } from '../../config/db';
 
 const getScopedCompanyId = (req: Request): string | null => {
   const isGlobalAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
@@ -30,6 +31,21 @@ export const getCustomReport = async (req: Request, res: Response, next: NextFun
       (req.query.propertyId as string);
 
     const module = (req.query.module as any) || (req.body?.module as any) || 'Financials';
+
+    if (req.user?.role === 'COWORKER' && module === 'Payroll') {
+      const payrollPerm = await prisma.permission.findFirst({
+        where: {
+          userId: req.user.userId,
+          moduleName: { in: ['Payroll', 'Time & Payroll', 'Payroll Processing', 'Payroll Dashboard'] },
+          canView: true,
+        },
+        select: { id: true },
+      });
+      if (!payrollPerm) {
+        throw new AppError('Payroll permission required to run Payroll reports', 403, 'FORBIDDEN');
+      }
+    }
+
     const search = (req.query.search as string) || (req.body?.search as string) || null;
     const sortColumn = (req.query.sortColumn as string) || (req.body?.sortColumn as string) || null;
     const sortDirection = (req.query.sortDirection as any) || (req.body?.sortDirection as any) || 'asc';

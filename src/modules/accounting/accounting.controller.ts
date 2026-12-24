@@ -55,12 +55,32 @@ export const listInvoices = async (req: Request, res: Response, next: NextFuncti
   try {
     const isSuperAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
     const queryCompanyId = (req.query.companyId as string) || (req.headers['x-company-context'] as string);
-    const companyId = queryCompanyId && queryCompanyId !== 'all' ? queryCompanyId : (isSuperAdmin ? undefined : req.user?.effectiveCompanyId);
+    const companyId = isSuperAdmin
+      ? (queryCompanyId && queryCompanyId !== 'all' ? queryCompanyId : undefined)
+      : (req.user?.effectiveCompanyId || req.user?.companyId || undefined);
+
+    let tenantIdFilter = req.query.tenantId as string | undefined;
+    if (req.user?.role === 'TENANT') {
+      const tenantRecord = await prisma.tenant.findFirst({
+        where: {
+          isActive: true,
+          OR: [
+            { id: req.user.userId },
+            ...(req.user.email ? [{ email: req.user.email }] : []),
+          ],
+        },
+        select: { id: true },
+      });
+      if (!tenantRecord) {
+        return sendSuccess(res, [], 200);
+      }
+      tenantIdFilter = tenantRecord.id;
+    }
 
     const invoices = await AccountingService.listInvoices({
       companyId,
       status: req.query.status,
-      tenantId: req.query.tenantId as string | undefined,
+      tenantId: tenantIdFilter,
     });
     return sendSuccess(res, invoices, 200);
   } catch (err) {

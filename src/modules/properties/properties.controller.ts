@@ -7,7 +7,10 @@ import { prisma } from '../../config/db';
 export const listProperties = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const isSuperAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
-    const effectiveCompanyId = (req.query.companyId as string) || (req.user?.effectiveCompanyId || undefined);
+    const queryCompanyId = req.query.companyId as string | undefined;
+    const effectiveCompanyId = isSuperAdmin
+      ? (queryCompanyId && queryCompanyId !== 'all' ? queryCompanyId : undefined)
+      : (req.user?.effectiveCompanyId || req.user?.companyId || undefined);
     const search = req.query.search as string | undefined;
 
     const properties = await PropertiesService.listProperties(effectiveCompanyId, search);

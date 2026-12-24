@@ -139,7 +139,10 @@ export class ReportsService {
       case 'Leases': {
         const where: any = {};
         if (cleanBld) {
-          where.unit = { propertyId: cleanBld };
+          where.unit = {
+            propertyId: cleanBld,
+            ...(targetCompanyId ? { property: { companyId: targetCompanyId } } : {}),
+          };
         } else if (targetCompanyId) {
           where.OR = [
             { unit: { property: { companyId: targetCompanyId } } },
@@ -187,7 +190,8 @@ export class ReportsService {
         const where: any = {};
         if (cleanBld) {
           where.propertyId = cleanBld;
-        } else if (targetCompanyId) {
+        }
+        if (targetCompanyId) {
           where.property = { companyId: targetCompanyId };
         }
 
@@ -253,9 +257,13 @@ export class ReportsService {
 
         if (parsedRuns.length > 0) {
           rows = parsedRuns.map((run) => {
-            const grossAmount = Number(run.grossPay ?? run.grossAmount ?? 0);
-            const deductions = Number(run.totalDeductions ?? run.deductions ?? 0);
-            const netAmount = Number(run.netPay ?? run.netAmount ?? Math.max(0, grossAmount - deductions));
+            const grossAmount = Number(run.grossPay ?? run.grossAmount ?? run.basicSalary ?? 0);
+            const netAmount = Number(
+              run.netPay ?? run.netAmount ?? run.netSalary ?? Math.max(0, grossAmount - Number(run.totalDeductions ?? run.deductions ?? 0))
+            );
+            const deductions = Number(
+              run.totalDeductions ?? run.deductions ?? Math.max(0, grossAmount - netAmount)
+            );
 
             return {
               employeeName: run.employeeName || 'Staff Member',

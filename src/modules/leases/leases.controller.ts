@@ -58,7 +58,9 @@ export const listLeases = async (req: Request, res: Response, next: NextFunction
   try {
     const isSuperAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
     const queryCompanyId = (req.query.companyId as string) || (req.headers['x-company-context'] as string);
-    const companyId = queryCompanyId && queryCompanyId !== 'all' ? queryCompanyId : (isSuperAdmin ? undefined : req.user?.effectiveCompanyId);
+    const companyId = isSuperAdmin
+      ? (queryCompanyId && queryCompanyId !== 'all' ? queryCompanyId : undefined)
+      : (req.user?.effectiveCompanyId || req.user?.companyId || undefined);
 
     const leases = await LeasesService.listLeases({
       companyId,

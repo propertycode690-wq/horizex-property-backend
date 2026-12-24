@@ -4,11 +4,15 @@ import { sendSuccess } from '../../utils/apiResponse.util';
 
 export const getAdminRentRoll = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const companyId = (req.query.companyId as string) || req.user?.effectiveCompanyId || (req.headers['x-company-context'] as string);
+    const isSuperAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
+    const requestedCompanyId = (req.query.companyId as string) || (req.headers['x-company-context'] as string);
+    const companyId = isSuperAdmin
+      ? (requestedCompanyId && requestedCompanyId !== 'all' ? requestedCompanyId : null)
+      : (req.user?.effectiveCompanyId || req.user?.companyId || null);
     const buildingId = (req.query.buildingId as string) || (req.query.propertyId as string);
 
     const data = await RentRollService.getRentRollData({
-      companyId: companyId && companyId !== 'all' ? companyId : null,
+      companyId,
       buildingId: buildingId && buildingId !== 'all' ? buildingId : null,
     });
 
