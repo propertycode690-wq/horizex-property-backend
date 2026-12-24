@@ -10,7 +10,12 @@ export const listTenants = async (req: Request, res: Response, next: NextFunctio
   try {
     const requestedCompanyId = (req.query.companyId as string) || req.user?.effectiveCompanyId;
     const isSuperAdminOrAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
-    const companyId = requestedCompanyId || (isSuperAdminOrAdmin ? undefined : req.user?.companyId);
+    const companyId = isSuperAdminOrAdmin
+      ? (requestedCompanyId && requestedCompanyId !== 'all' ? requestedCompanyId : undefined)
+      : (req.user?.effectiveCompanyId || req.user?.companyId || undefined);
+    if (!isSuperAdminOrAdmin && !companyId) {
+      return sendSuccess(res, [], 200);
+    }
     const search = req.query.search as string | undefined;
 
     const tenants = await TenantsService.listTenants(companyId, search);

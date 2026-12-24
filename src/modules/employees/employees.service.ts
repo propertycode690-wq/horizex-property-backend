@@ -2,6 +2,7 @@ import { prisma } from '../../config/db';
 import { AppError } from '../../middlewares/errorHandler';
 import { Role } from '@prisma/client';
 import bcrypt from 'bcrypt';
+import crypto from 'crypto';
 
 export class EmployeesService {
   private static async ensureDefaultEmployees() {
@@ -174,17 +175,16 @@ export class EmployeesService {
       resolvedCompanyId = fallbackComp?.id || null;
     }
 
-    // Determine Role
+    // Determine Role (HR employees are non-login staff; never auto-grant PROPERTY_MANAGER)
     const role =
-      data.department?.toLowerCase() === 'maintenance'
-        ? Role.MAINTENANCE_STAFF
-        : data.department?.toLowerCase() === 'accounting'
+      data.department?.toLowerCase() === 'accounting'
         ? Role.ACCOUNTANT
-        : Role.PROPERTY_MANAGER;
+        : Role.MAINTENANCE_STAFF;
 
-    const passwordHash = await bcrypt.hash('Employee@123', 10);
+    const randomPassword = crypto.randomBytes(24).toString('hex');
+    const passwordHash = await bcrypt.hash(randomPassword, 10);
 
-    // If a user with this email already exists, update their staff info
+    // If a user with this email already exists, update only basic profile info (preserve their existing role & login status)
     let user = await prisma.user.findUnique({ where: { email } });
     if (user) {
       user = await prisma.user.update({
@@ -193,8 +193,6 @@ export class EmployeesService {
           firstName: data.firstName || user.firstName,
           lastName: data.lastName || user.lastName,
           phone: data.phone || user.phone,
-          role,
-          isActive: data.status !== 'Inactive',
         },
       });
     } else {
@@ -207,7 +205,7 @@ export class EmployeesService {
           phone: data.phone || null,
           role,
           companyId: resolvedCompanyId,
-          isActive: data.status !== 'Inactive',
+          isActive: false, // HR/Payroll employees do not have portal login access
         },
       });
     }

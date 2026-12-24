@@ -17,6 +17,18 @@ export const authorizeRoles = (...allowedRoles: string[]) => {
       effectiveAllowed.push('ADMIN');
     }
 
+    // Delegated COWORKER accounts can access operational modules permitted to managers/accountants
+    // (granular per-module permissions are managed in Team Access Control; companies edit remains restricted)
+    if (
+      req.user.role === 'COWORKER' &&
+      !req.baseUrl.includes('/companies') &&
+      (effectiveAllowed.includes('COMPANY_ADMIN') ||
+        effectiveAllowed.includes('PROPERTY_MANAGER') ||
+        effectiveAllowed.includes('ACCOUNTANT'))
+    ) {
+      return next();
+    }
+
     if (!effectiveAllowed.includes(req.user.role)) {
       return sendError(
         res,

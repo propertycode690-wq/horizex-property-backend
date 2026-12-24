@@ -1,3 +1,4 @@
+import nodemailer, { Transporter } from 'nodemailer';
 import fs from 'fs';
 import crypto from 'crypto';
 import { prisma } from '../config/db';

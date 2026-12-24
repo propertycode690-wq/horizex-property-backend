@@ -58,6 +58,9 @@ export const listInvoices = async (req: Request, res: Response, next: NextFuncti
     const companyId = isSuperAdmin
       ? (queryCompanyId && queryCompanyId !== 'all' ? queryCompanyId : undefined)
       : (req.user?.effectiveCompanyId || req.user?.companyId || undefined);
+    if (!isSuperAdmin && !companyId) {
+      return sendSuccess(res, [], 200);
+    }
 
     let tenantIdFilter = req.query.tenantId as string | undefined;
     if (req.user?.role === 'TENANT') {

@@ -11,6 +11,9 @@ export const listProperties = async (req: Request, res: Response, next: NextFunc
     const effectiveCompanyId = isSuperAdmin
       ? (queryCompanyId && queryCompanyId !== 'all' ? queryCompanyId : undefined)
       : (req.user?.effectiveCompanyId || req.user?.companyId || undefined);
+    if (!isSuperAdmin && !effectiveCompanyId) {
+      return sendSuccess(res, [], 200);
+    }
     const search = req.query.search as string | undefined;
 
     const properties = await PropertiesService.listProperties(effectiveCompanyId, search);

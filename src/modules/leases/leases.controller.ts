@@ -61,6 +61,9 @@ export const listLeases = async (req: Request, res: Response, next: NextFunction
     const companyId = isSuperAdmin
       ? (queryCompanyId && queryCompanyId !== 'all' ? queryCompanyId : undefined)
       : (req.user?.effectiveCompanyId || req.user?.companyId || undefined);
+    if (!isSuperAdmin && !companyId) {
+      return sendSuccess(res, [], 200, { total: 0, page: 1, totalPages: 1 });
+    }
 
     const leases = await LeasesService.listLeases({
       companyId,

@@ -34,21 +34,23 @@ router.delete('/unit-types/:id', authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 
 router.get('/insurance', listInsurance);
 router.post('/insurance', authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER'), createInsurance);
 
-// Notes Hub
-router.get('/notes', listNotes);
-router.post('/notes', createNote);
-router.get('/notes/:id', getNote);
-router.put('/notes/:id', updateNote);
-router.delete('/notes/:id', deleteNote);
+// Notes Hub (Admin & Staff only — never TENANT/OWNER)
+const INTERNAL_STAFF_ROLES = ['SUPER_ADMIN', 'ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'COWORKER', 'MAINTENANCE_STAFF'] as const;
+
+router.get('/notes', authorizeRoles(...INTERNAL_STAFF_ROLES), listNotes);
+router.post('/notes', authorizeRoles(...INTERNAL_STAFF_ROLES), createNote);
+router.get('/notes/:id', authorizeRoles(...INTERNAL_STAFF_ROLES), getNote);
+router.put('/notes/:id', authorizeRoles(...INTERNAL_STAFF_ROLES), updateNote);
+router.delete('/notes/:id', authorizeRoles('SUPER_ADMIN', 'ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'COWORKER'), deleteNote);
 
 // Clock Logs & Timesheet
-router.get('/clock-logs', listClockLogs);
-router.post('/clock-in', clockIn);
-router.post('/clock-out', clockOut);
+router.get('/clock-logs', authorizeRoles(...INTERNAL_STAFF_ROLES), listClockLogs);
+router.post('/clock-in', authorizeRoles(...INTERNAL_STAFF_ROLES), clockIn);
+router.post('/clock-out', authorizeRoles(...INTERNAL_STAFF_ROLES), clockOut);
 
 // System Settings
-router.get('/settings', getSettings);
-router.post('/settings', saveSettings);
+router.get('/settings', authorizeRoles(...INTERNAL_STAFF_ROLES), getSettings);
+router.post('/settings', authorizeRoles('SUPER_ADMIN', 'ADMIN', 'COMPANY_ADMIN'), saveSettings);
 
 export default router;
 
