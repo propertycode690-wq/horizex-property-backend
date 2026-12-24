@@ -64,6 +64,19 @@ router.post(
   createTicket
 );
 
+// Technician Roster & Clock Tracking (placed before /:id so /technicians is not matched as a ticket ID)
+router.get(
+  '/technicians',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'MAINTENANCE_STAFF', 'ADMIN'),
+  getTechniciansList
+);
+
+router.post(
+  '/technicians/clock',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'MAINTENANCE_STAFF', 'ADMIN'),
+  clockTechnician
+);
+
 router.get(
   '/:id',
   authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'MAINTENANCE_STAFF', 'TENANT', 'OWNER'),
@@ -95,19 +108,6 @@ router.delete(
   '/:id',
   authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER'),
   deleteTicket
-);
-
-// Technician Roster & Clock Tracking
-router.get(
-  '/technicians',
-  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'MAINTENANCE_STAFF', 'ADMIN'),
-  getTechniciansList
-);
-
-router.post(
-  '/technicians/clock',
-  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'MAINTENANCE_STAFF', 'ADMIN'),
-  clockTechnician
 );
 
 export default router;

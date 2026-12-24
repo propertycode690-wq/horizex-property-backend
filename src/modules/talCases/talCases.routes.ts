@@ -5,6 +5,9 @@ import {
   createCase,
   scheduleHearing,
   completeTask,
+  updateCase,
+  addTask,
+  deleteTask,
   listLawyers,
   createLawyer,
   updateLawyer,
@@ -81,9 +84,27 @@ router.post(
 );
 
 router.put(
+  '/:id',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER'),
+  updateCase
+);
+
+router.post(
+  '/:id/tasks',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER'),
+  addTask
+);
+
+router.put(
   '/tasks/:id',
   authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER'),
   completeTask
+);
+
+router.delete(
+  '/tasks/:id',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER'),
+  deleteTask
 );
 
 router.post(

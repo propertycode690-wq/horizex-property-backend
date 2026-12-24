@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { LeasesService } from './leases.service';
 import { sendSuccess } from '../../utils/apiResponse.util';
+import { prisma } from '../../config/db';
 
 export const listRenewals = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -108,6 +109,22 @@ export const renewLease = async (req: Request, res: Response, next: NextFunction
 
     const renewal = await LeasesService.renewLease(req.params.id, companyId, req.body, req.user?.userId);
     return sendSuccess(res, renewal, 200);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+export const activateLease = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const isSuperAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
+    const companyId = isSuperAdmin ? undefined : req.user?.effectiveCompanyId;
+
+    await LeasesService.getLeaseById(req.params.id, companyId);
+    const updated = await prisma.lease.update({
+      where: { id: req.params.id },
+      data: { status: 'ACTIVE', isActive: true },
+    });
+    return sendSuccess(res, updated, 200);
   } catch (err) {
     return next(err);
   }

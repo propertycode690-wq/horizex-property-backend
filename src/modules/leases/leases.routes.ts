@@ -10,6 +10,7 @@ import {
   updateLease,
   sendLeaseCredentials,
   renewLease,
+  activateLease,
   addMoveInspection,
   deleteLease,
 } from './leases.controller';
@@ -73,6 +74,12 @@ router.put(
   '/:id',
   authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER'),
   updateLease
+);
+
+router.post(
+  '/:id/activate',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER'),
+  activateLease
 );
 
 router.post(

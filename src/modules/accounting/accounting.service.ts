@@ -26,12 +26,33 @@ export class AccountingService {
     companyId?: string | null,
     actorUserId?: string
   ) {
+    if (!Number.isFinite(Number(data.amount)) || Number(data.amount) <= 0) {
+      throw new AppError('Payment amount must be greater than zero', 400, 'INVALID_AMOUNT');
+    }
+
     let invoiceToSettle: any = null;
     if (data.invoiceId) {
       invoiceToSettle = await prisma.invoice.findUnique({
         where: { id: data.invoiceId },
         include: { tenant: true },
       });
+      if (!invoiceToSettle) {
+        throw new AppError('Invoice not found', 404, 'INVOICE_NOT_FOUND');
+      }
+      const remainingBalance = Math.max(
+        0,
+        Math.round((Number(invoiceToSettle.amountDue) - Number(invoiceToSettle.amountPaid)) * 100) / 100
+      );
+      if (remainingBalance <= 0) {
+        throw new AppError('This invoice is already fully paid', 400, 'INVOICE_ALREADY_PAID');
+      }
+      if (Number(data.amount) > remainingBalance + 0.01) {
+        throw new AppError(
+          `Payment amount ($${Number(data.amount).toFixed(2)}) exceeds remaining invoice balance ($${remainingBalance.toFixed(2)})`,
+          400,
+          'OVERPAYMENT_NOT_ALLOWED'
+        );
+      }
     }
 
     const resolvedTenantId = data.tenantId || invoiceToSettle?.tenantId;
@@ -267,12 +288,33 @@ export class AccountingService {
   }
 
   static async deleteInvoice(id: string) {
-    const invoice = await prisma.invoice.findUnique({ where: { id } });
+    const invoice = await prisma.invoice.findUnique({
+      where: { id },
+      include: { payments: true },
+    });
     if (!invoice) {
       throw new AppError('Invoice not found', 404);
     }
-    await prisma.payment.deleteMany({ where: { invoiceId: id } });
-    return prisma.invoice.delete({ where: { id } });
+
+    return prisma.$transaction(async (tx) => {
+      // Revert any collected payments from their respective BankAccount balances
+      for (const p of invoice.payments || []) {
+        const status = String((p as any).status || '').toUpperCase();
+        if (
+          p.bankAccountId &&
+          Number(p.amount) > 0 &&
+          !['FAILED', 'REFUNDED', 'CANCELLED'].includes(status)
+        ) {
+          await tx.bankAccount.updateMany({
+            where: { id: p.bankAccountId },
+            data: { balance: { decrement: Number(p.amount) } },
+          });
+        }
+      }
+
+      await tx.payment.deleteMany({ where: { invoiceId: id } });
+      return tx.invoice.delete({ where: { id } });
+    });
   }
 
   static async duplicateInvoice(id: string) {

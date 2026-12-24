@@ -5,6 +5,9 @@ import {
   updateInvoice,
   deleteInvoice,
   duplicateInvoice,
+  emailInvoice,
+  regenerateInvoice,
+  recordRefund,
   listInvoices,
   listPaymentsReceived,
   getOutstandingDues,
@@ -83,6 +86,24 @@ router.post(
   '/invoices/:id/duplicate',
   authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT'),
   duplicateInvoice
+);
+
+router.post(
+  '/invoices/:id/email',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT'),
+  emailInvoice
+);
+
+router.post(
+  '/invoices/:id/regenerate',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT'),
+  regenerateInvoice
+);
+
+router.post(
+  '/refunds',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT'),
+  recordRefund
 );
 
 router.get(
