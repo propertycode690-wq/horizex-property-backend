@@ -58,7 +58,7 @@ router.get('/public/branding', getPublicBranding);
 // Authentication
 router.use('/auth', authRouter);
 
-// Media Upload (Cloudinary Signed URLs & Base64 - No Multer)
+// Media Upload (Base64, saved in the uploads folder)
 router.use('/media', mediaRouter);
 
 // Direct Dashboard & Readiness Aliases matching Frontend Client

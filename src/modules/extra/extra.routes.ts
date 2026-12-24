@@ -16,6 +16,7 @@ import {
   clockOut,
   getSettings,
   saveSettings,
+  forceLogoutAllUsers,
 } from './extra.controller';
 import { authenticate } from '../../middlewares/auth.middleware';
 import { authorizeRoles } from '../../middlewares/rbac.middleware';
@@ -51,6 +52,7 @@ router.post('/clock-out', authorizeRoles(...INTERNAL_STAFF_ROLES), clockOut);
 // System Settings
 router.get('/settings', authorizeRoles(...INTERNAL_STAFF_ROLES), getSettings);
 router.post('/settings', authorizeRoles('SUPER_ADMIN', 'ADMIN', 'COMPANY_ADMIN'), saveSettings);
+router.post('/settings/force-logout-all', authorizeRoles('SUPER_ADMIN', 'ADMIN', 'COMPANY_ADMIN'), forceLogoutAllUsers);
 
 export default router;
 

@@ -19,10 +19,8 @@ JWT_REFRESH_SECRET="horizex_refresh_token_secret_32_chars_min_key"
 
 CORS_ORIGIN="http://localhost:5173"
 
-# Cloudinary (Direct upload without Multer)
-CLOUDINARY_CLOUD_NAME="your_cloud_name"
-CLOUDINARY_API_KEY="your_api_key"
-CLOUDINARY_API_SECRET="your_api_secret"
+# Uploaded files folder (empty = "uploads" inside the backend folder)
+UPLOAD_DIR=""
 ```
 
 ### 2. Database Migration & Seed
@@ -64,12 +62,12 @@ backend/
 │   ├── schema.prisma               # Master 24-table 3NF relational schema
 │   └── seed.ts                     # Initial seeding script
 ├── src/
-│   ├── config/                     # Prisma client, Zod env validation, Cloudinary
+│   ├── config/                     # Prisma client, Zod env validation, file storage
 │   ├── middlewares/                # Edge security, Auth, RBAC, Zod validation, Error handler
 │   ├── utils/                      # Password hashing, JWT signing/rotation, Audit logger, Response envelopes
 │   ├── modules/                    # Vertical Slices:
 │   │   ├── auth/                   # Dual-token JWT login, refresh rotation, logout, /me
-│   │   ├── media/                  # Cloudinary signature generation & Base64 upload (No Multer!)
+│   │   ├── media/                  # Base64 upload to the uploads folder
 │   │   ├── companies/              # Multi-tenant corporate entities
 │   │   ├── properties/             # Building management & portfolio
 │   │   ├── units/                  # Flats/Apartments & 7-stage Turnover Readiness Pipeline
@@ -87,18 +85,17 @@ backend/
 
 ---
 
-## 📸 Image & Document Upload (Cloudinary - No Multer!)
+## 📸 Image & Document Upload (uploads folder)
 
-To prevent server CPU & memory spikes, file uploads do NOT use Multer. Instead:
+Files are sent as base64 in normal JSON requests and saved on this server in `UPLOAD_DIR`.
+The database stores a relative path such as `/api/uploads/branding/logo-<id>.png`.
 
-### Method 1: Direct Client-to-Cloudinary Signed Upload (Recommended)
-1. Frontend calls: `POST /api/media/signature` with `{ "folder": "inspection_photos" }`.
-2. Backend returns signature and timestamp.
-3. Frontend uploads directly to `https://api.cloudinary.com/v1_1/<cloud_name>/image/upload`.
-4. Cloudinary returns `secure_url`.
-5. Frontend sends the URL in normal JSON requests (e.g., `POST /api/admin/tickets` with `photoUrls: [url]`).
+* Photos and videos are served from `/api/uploads/...`.
+* Documents are private and only available through `/api/admin/documents/:id/download` and `/api/tenant/documents/:id/download`.
+* Deleting or replacing a record deletes its file, unless another record still uses it.
 
-### Method 2: Base64 JSON Upload
-Call `POST /api/media/upload-base64` with `{ "imageBase64": "data:image/jpeg;base64,..." }`.
-The server streams directly to Cloudinary without creating any local temp files.
-
+### VPS setup
+1. Set `UPLOAD_DIR` to a folder outside the code (for example `/var/www/horizex_uploads`) so deployments do not remove it.
+2. The user that runs Node needs write permission on that folder.
+3. In nginx set `client_max_body_size 50m;`, otherwise larger uploads fail with 413.
+4. Include the folder in the server backup together with the database.

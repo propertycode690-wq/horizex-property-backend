@@ -2,7 +2,8 @@ import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../../config/db';
 import { sendSuccess } from '../../utils/apiResponse.util';
 import { AppError } from '../../middlewares/errorHandler';
-import { uploadBase64Image } from '../../config/cloudinary';
+import { deleteStoredFiles, saveBase64File } from '../../config/storage';
+import { setForceLogoutAt } from '../../middlewares/auth.middleware';
 
 // Unit Types
 export const listUnitTypes = async (req: Request, res: Response, next: NextFunction) => {
@@ -735,16 +736,12 @@ export const saveSettings = async (req: Request, res: Response, next: NextFuncti
   try {
     const newSettings = req.body || {};
 
-    // Cloudinary upload for company logo if base64 provided
-    if (newSettings.companyLogo && typeof newSettings.companyLogo === 'string' && newSettings.companyLogo.startsWith('data:image/')) {
-      try {
-        const cloudRes = await uploadBase64Image(newSettings.companyLogo, 'horizex_branding');
-        if (cloudRes?.url) {
-          newSettings.companyLogo = cloudRes.url;
-        }
-      } catch (cloudErr: any) {
-        console.warn('Cloudinary upload warning for company logo (fallback to direct URL):', cloudErr?.message || cloudErr);
-      }
+    // Load saved values first so a save right after a restart does not overwrite them with defaults
+    const previousLogo = (await loadPersistedSettings()).companyLogo;
+    if (typeof newSettings.companyLogo === 'string' && newSettings.companyLogo.startsWith('data:')) {
+      newSettings.companyLogo = (
+        await saveBase64File(newSettings.companyLogo, 'branding', { fileName: 'logo', kind: 'image' })
+      ).url;
     }
 
     inMemorySettings = {
@@ -754,6 +751,7 @@ export const saveSettings = async (req: Request, res: Response, next: NextFuncti
 
     const authorId = (req as any).user?.userId || (req as any).user?.id;
     await persistSettings(inMemorySettings, authorId);
+    if (previousLogo !== inMemorySettings.companyLogo) await deleteStoredFiles([previousLogo]);
 
     const isSuperAdmin = req.user?.role === 'SUPER_ADMIN';
     const effectiveCompanyId = (req.query.companyId as string) || req.user?.effectiveCompanyId;
@@ -777,6 +775,37 @@ export const saveSettings = async (req: Request, res: Response, next: NextFuncti
     }
 
     return sendSuccess(res, { success: true, settings: inMemorySettings }, 200);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+export const forceLogoutAllUsers = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const nowMs = Date.now();
+    const result = await prisma.user.updateMany({
+      data: { refreshToken: null },
+    });
+
+    inMemorySettings = {
+      ...inMemorySettings,
+      forceLogoutAt: nowMs,
+    };
+
+    const authorId = (req as any).user?.userId || (req as any).user?.id;
+    await persistSettings(inMemorySettings, authorId);
+    setForceLogoutAt(nowMs);
+
+    return sendSuccess(
+      res,
+      {
+        success: true,
+        loggedOutUsers: result.count,
+        forceLogoutAt: nowMs,
+        message: 'All active user sessions have been invalidated.',
+      },
+      200
+    );
   } catch (err) {
     return next(err);
   }

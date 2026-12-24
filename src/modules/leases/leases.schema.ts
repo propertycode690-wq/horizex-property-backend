@@ -34,7 +34,7 @@ export const createMoveInspectionSchema = z.object({
     type: z.enum(['MOVE_IN', 'MOVE_OUT']),
     inspectorName: z.string().min(1, 'Inspector name is required'),
     checklistJson: z.record(z.any()),
-    mediaUrls: z.array(z.string().url()).optional().default([]),
+    mediaUrls: z.array(z.string().min(1)).optional().default([]),
     signedByTenant: z.boolean().optional().default(false),
   }),
 });

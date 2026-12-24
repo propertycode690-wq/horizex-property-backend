@@ -1,6 +1,7 @@
 import { prisma } from '../../config/db';
 import { AppError } from '../../middlewares/errorHandler';
 import { createAuditLog } from '../../utils/auditLogger.util';
+import { deleteStoredFiles, saveMediaList } from '../../config/storage';
 
 export class MaintenanceService {
   static async listTickets(filters: {
@@ -205,7 +206,7 @@ export class MaintenanceService {
         title,
         description,
         priority: priority as any,
-        photoUrls: data.photoUrls ?? [],
+        photoUrls: await saveMediaList(data.photoUrls, 'tickets'),
         status: 'SUBMITTED',
       },
     });
@@ -249,7 +250,7 @@ export class MaintenanceService {
       data: {
         status: data.status,
         resolutionNote,
-        photoUrls: data.photoUrls ? { push: data.photoUrls } : undefined,
+        photoUrls: data.photoUrls ? { push: await saveMediaList(data.photoUrls, 'tickets') } : undefined,
         resolvedAt: data.status === 'RESOLVED' || data.status === 'CLOSED' ? new Date() : undefined,
       },
     });
@@ -369,7 +370,7 @@ export class MaintenanceService {
     }
 
     if (data.photoUrls !== undefined && Array.isArray(data.photoUrls)) {
-      updateData.photoUrls = data.photoUrls;
+      updateData.photoUrls = await saveMediaList(data.photoUrls, 'tickets', ticket.photoUrls);
     }
 
     const updated = await prisma.maintenanceTicket.update({
@@ -384,6 +385,8 @@ export class MaintenanceService {
         },
       },
     });
+
+    await deleteStoredFiles(ticket.photoUrls.filter((url: string) => !updated.photoUrls.includes(url)));
 
     await createAuditLog({
       userId: actorUserId,
@@ -407,6 +410,7 @@ export class MaintenanceService {
     await prisma.maintenanceTicket.delete({
       where: { id: ticket.id },
     });
+    await deleteStoredFiles(ticket.photoUrls);
 
     await createAuditLog({
       userId: actorUserId,

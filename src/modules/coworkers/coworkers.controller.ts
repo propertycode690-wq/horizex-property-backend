@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import { prisma } from '../../config/db';
 import { sendSuccess, sendError } from '../../utils/apiResponse.util';
+import { sendMail } from '../../utils/mailer.util';
 
 export const MODULES_LIST = [
   'Dashboard', 'Overview', 'Vacancy Dashboard', 'Revenue Dashboard',
@@ -308,11 +309,12 @@ export const updatePermissions = async (req: Request, res: Response) => {
 export const deleteCoworker = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
+    await prisma.permission.deleteMany({ where: { userId: id } });
     await prisma.user.delete({ where: { id } });
     return sendSuccess(res, { message: 'Coworker deleted successfully' });
   } catch (error: any) {
     console.error('deleteCoworker error:', error);
-    return sendError(res, 'INTERNAL_ERROR', 'Failed to delete coworker', 500);
+    return sendError(res, 'INTERNAL_ERROR', error?.message || 'Failed to delete coworker', 500);
   }
 };
 
@@ -323,9 +325,28 @@ export const sendInvite = async (req: Request, res: Response) => {
     if (!user) {
       return sendError(res, 'NOT_FOUND', 'User not found', 404);
     }
+
+    const portalBaseUrl = (process.env.CORS_ORIGIN || 'http://localhost:5173')
+      .split(',')[0]
+      .trim()
+      .replace(/\/$/, '');
+    const loginUrl = `${portalBaseUrl}/login`;
+
+    const subject = 'Welcome to Horizex - Team Portal Access Invitation';
+    const html = `
+      <p>Dear ${user.firstName || 'Team Member'},</p>
+      <p>You have been invited to the Horizex Property Management Team Portal.</p>
+      <p><strong>Login Email:</strong> ${user.email}</p>
+      <p><strong>Portal Link:</strong> <a href="${loginUrl}">${loginUrl}</a></p>
+      <p>Please sign in with the password set by your administrator.</p>
+      <p>Best regards,<br/>Horizex Real Estate</p>
+    `;
+
+    await sendMail({ to: user.email, subject, html });
+
     return sendSuccess(res, { message: `Invitation email sent to ${user.email} successfully` });
   } catch (error: any) {
     console.error('sendInvite error:', error);
-    return sendError(res, 'INTERNAL_ERROR', 'Failed to send invite', 500);
+    return sendError(res, 'EMAIL_SEND_FAILED', error?.message || 'Failed to send invite email', 500);
   }
 };

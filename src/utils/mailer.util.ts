@@ -69,6 +69,14 @@ async function sendViaBrevoApi(
   if (options.attachments && options.attachments.length > 0) {
     const resolvedAttachments: Array<{ name: string; content?: string; url?: string }> = [];
     for (const att of options.attachments) {
+      // Files stored on this server: a missing file fails the send instead of going out without it
+      if (att.path && !att.path.startsWith('http')) {
+        const content = await fs.promises.readFile(att.path).catch(() => {
+          throw new Error(`Attachment file not found: ${att.filename}`);
+        });
+        resolvedAttachments.push({ name: att.filename || 'attachment', content: content.toString('base64') });
+        continue;
+      }
       try {
         if (att.path && att.path.startsWith('http')) {
           const resp = await fetch(att.path);

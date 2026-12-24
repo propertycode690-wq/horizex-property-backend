@@ -1,3 +1,4 @@
+import path from 'path';
 import express, { Application, Request, Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -7,6 +8,7 @@ import { env } from './config/env';
 import { generalLimiter } from './middlewares/rateLimiter';
 import { errorHandler } from './middlewares/errorHandler';
 import { sendError } from './utils/apiResponse.util';
+import { PRIVATE_FOLDER, UPLOAD_ROOT, allowEmbedding, toStoredUrls } from './config/storage';
 
 const app: Application = express();
 
@@ -47,6 +49,29 @@ app.use(
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use(cookieParser());
+app.use((req, _res, next) => {
+  if (req.body && typeof req.body === 'object') req.body = toStoredUrls(req.body);
+  next();
+});
+
+// Uploaded photos and videos (documents are private: /documents/:id/download)
+app.use(
+  '/api/uploads',
+  (req, res, next) => {
+    let requested = '';
+    try {
+      requested = path.posix.normalize(decodeURIComponent(req.path).replace(/\\/g, '/'));
+    } catch {
+      return sendError(res, 'FILE_NOT_FOUND', 'File not found', 404);
+    }
+    if (requested.split('/').filter(Boolean)[0]?.toLowerCase() === PRIVATE_FOLDER) {
+      return sendError(res, 'FILE_NOT_FOUND', 'File not found', 404);
+    }
+    return next();
+  },
+  express.static(UPLOAD_ROOT, { index: false, redirect: false, maxAge: '1h', setHeaders: allowEmbedding }),
+  (_req: Request, res: Response) => sendError(res, 'FILE_NOT_FOUND', 'File not found', 404)
+);
 
 // 4. Rate Limiting
 app.use('/api', generalLimiter);

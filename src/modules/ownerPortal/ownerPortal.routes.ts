@@ -3,7 +3,7 @@ import { prisma } from '../../config/db';
 import { authenticate } from '../../middlewares/auth.middleware';
 import { RentRollService } from '../reports/rentRoll.service';
 import { hashPassword } from '../../utils/password.util';
-import { uploadBase64Image } from '../../config/cloudinary';
+import { deleteStoredFiles, saveBase64File } from '../../config/storage';
 
 const router = Router();
 router.use(authenticate);
@@ -96,13 +96,8 @@ router.put('/profile', async (req: Request, res: Response) => {
       });
 
       let finalPhotoUrl = profilePictureUrl;
-      if (profilePictureUrl && typeof profilePictureUrl === 'string' && profilePictureUrl.startsWith('data:image/')) {
-        try {
-          const cloudRes = await uploadBase64Image(profilePictureUrl, 'horizex_profiles');
-          if (cloudRes?.url) {
-            finalPhotoUrl = cloudRes.url;
-          }
-        } catch (e) {}
+      if (typeof profilePictureUrl === 'string' && profilePictureUrl.startsWith('data:')) {
+        finalPhotoUrl = (await saveBase64File(profilePictureUrl, 'profiles', { kind: 'image' })).url;
       }
 
       if (finalPhotoUrl) {
@@ -115,6 +110,7 @@ router.put('/profile', async (req: Request, res: Response) => {
             where: { id: existingNote.id },
             data: { content: JSON.stringify({ ...prev, profilePictureUrl: finalPhotoUrl }) },
           });
+          if (prev.profilePictureUrl !== finalPhotoUrl) await deleteStoredFiles([prev.profilePictureUrl]);
         } else {
           await prisma.note.create({
             data: {
@@ -135,7 +131,7 @@ router.put('/profile', async (req: Request, res: Response) => {
       data: { firstName, lastName, phone }
     });
   } catch (err: any) {
-    return res.status(500).json({ message: err.message });
+    return res.status(err.statusCode || 500).json({ message: err.message });
   }
 });
 

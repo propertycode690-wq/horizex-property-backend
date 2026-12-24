@@ -1,3 +1,4 @@
+import { deleteStoredFiles, isStoredFile } from '../../config/storage';
 import { prisma } from '../../config/db';
 
 export interface DocumentRow {
@@ -186,7 +187,8 @@ export class DocumentsService {
       JSON.stringify(links)
     );
 
-    return { id, name: data.name, type: data.type, fileUrl: data.fileUrl || `/api/admin/documents/${id}/download`, success: true };
+    const fileUrl = data.fileUrl && !isStoredFile(data.fileUrl) ? data.fileUrl : `/api/admin/documents/${id}/download`;
+    return { id, name: data.name, type: data.type, fileUrl, success: true };
   }
 
   static async updateDocument(id: string, data: {
@@ -240,9 +242,11 @@ export class DocumentsService {
   }
 
   static async deleteDocument(id: string) {
+    const existing = await this.getDocumentById(id);
     await prisma.$executeRawUnsafe(`
       UPDATE "Document" SET "isActive" = FALSE WHERE "id" = $1
     `, id);
+    await deleteStoredFiles([existing?.fileUrl]);
     return { id, success: true };
   }
 

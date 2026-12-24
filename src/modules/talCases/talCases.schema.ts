@@ -8,7 +8,7 @@ export const createTalCaseSchema = z.object({
     docketNumber: z.string().min(3, 'Docket number is required'),
     filingDate: z.string().datetime('Valid filing date is required'),
     amountClaimed: z.number().nonnegative('Amount claimed must be positive or zero'),
-    evidenceUrls: z.array(z.string().url()).optional().default([]),
+    evidenceUrls: z.array(z.string().url().or(z.string().startsWith('/api/uploads/'))).optional().default([]),
     evidenceFiles: z
       .array(
         z.object({

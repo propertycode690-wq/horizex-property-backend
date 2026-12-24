@@ -2,6 +2,7 @@ import { prisma } from '../../config/db';
 import { AppError } from '../../middlewares/errorHandler';
 import { createAuditLog } from '../../utils/auditLogger.util';
 import { sendMail } from '../../utils/mailer.util';
+import { downloadName, isStoredFile, storedFilePath } from '../../config/storage';
 import crypto from 'crypto';
 
 export interface EmailTemplateItem {
@@ -66,7 +67,9 @@ export class EmailService {
             FROM "Document"
             WHERE id = ANY($1::text[])
           `, allDocIds);
-          docs.forEach((d) => docsMap.set(d.id, d));
+          docs.forEach((d) =>
+            docsMap.set(d.id, { ...d, url: isStoredFile(d.url) ? `/api/admin/documents/${d.id}/download` : d.url })
+          );
         } catch (e) {
           // ignore
         }
@@ -293,8 +296,11 @@ export class EmailService {
         `, allAttachmentIds);
         attachmentNames = docs.map((d) => d.name);
         mailAttachments = docs
-          .filter((d) => d.fileUrl && String(d.fileUrl).startsWith('http'))
-          .map((d) => ({ filename: d.name || 'attachment', path: d.fileUrl }));
+          .filter((d) => d.fileUrl && (isStoredFile(d.fileUrl) || String(d.fileUrl).startsWith('http')))
+          .map((d) => ({
+            filename: downloadName(d.name || 'attachment', d.fileUrl),
+            path: storedFilePath(d.fileUrl) || d.fileUrl,
+          }));
       } catch (e) {
         attachmentNames = allAttachmentIds.map((id) => `Attachment_${id.slice(0, 5)}`);
       }
@@ -695,8 +701,11 @@ export class EmailService {
           SELECT name, "fileUrl" FROM "Document" WHERE name = ANY($1::text[])
         `, original.attachmentNames);
         resendAttachments = docs
-          .filter((d) => d.fileUrl && String(d.fileUrl).startsWith('http'))
-          .map((d) => ({ filename: d.name || 'attachment', path: d.fileUrl }));
+          .filter((d) => d.fileUrl && (isStoredFile(d.fileUrl) || String(d.fileUrl).startsWith('http')))
+          .map((d) => ({
+            filename: downloadName(d.name || 'attachment', d.fileUrl),
+            path: storedFilePath(d.fileUrl) || d.fileUrl,
+          }));
       } catch {}
     }
 

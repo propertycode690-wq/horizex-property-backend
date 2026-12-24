@@ -1,5 +1,6 @@
 import { prisma } from '../../config/db';
 import { AppError } from '../../middlewares/errorHandler';
+import { deleteStoredFiles, saveBase64File } from '../../config/storage';
 
 export class PayrollService {
   private static async getSystemAdminId(): Promise<string> {
@@ -1057,9 +1058,13 @@ export class PayrollService {
         'PAYROLL_NOT_APPROVED'
       );
     }
+    const savedReceipt =
+      typeof receiptFile === 'string' && receiptFile.startsWith('data:')
+        ? (await saveBase64File(receiptFile, 'payroll_receipts')).url
+        : receiptFile;
     const updated = {
       ...parsed,
-      receiptFile,
+      receiptFile: savedReceipt,
       updatedAt: new Date().toISOString(),
     };
 
@@ -1067,6 +1072,7 @@ export class PayrollService {
       where: { id: hit.id },
       data: { content: JSON.stringify(updated) },
     });
+    if (parsed.receiptFile !== savedReceipt) await deleteStoredFiles([parsed.receiptFile]);
     return { id: hit.targetId, noteId: hit.id, ...updated };
   }
 }

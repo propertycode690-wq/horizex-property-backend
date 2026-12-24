@@ -1,7 +1,13 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../../config/db';
 import { authenticate } from '../../middlewares/auth.middleware';
-import { uploadBase64Image } from '../../config/cloudinary';
+import {
+  deleteStoredFiles,
+  isStoredFile,
+  saveBase64File,
+  saveMediaList,
+  sendStoredFile,
+} from '../../config/storage';
 import { hashPassword } from '../../utils/password.util';
 import { emitToConversation, emitGlobal } from '../../config/socket';
 import { getEffectiveLeaseRent } from '../../utils/leaseRent';
@@ -110,13 +116,8 @@ router.put('/profile', async (req: Request, res: Response) => {
       });
 
       let finalPhotoUrl = profilePictureUrl;
-      if (profilePictureUrl && typeof profilePictureUrl === 'string' && profilePictureUrl.startsWith('data:image/')) {
-        try {
-          const cloudRes = await uploadBase64Image(profilePictureUrl, 'horizex_profiles');
-          if (cloudRes?.url) {
-            finalPhotoUrl = cloudRes.url;
-          }
-        } catch (e) {}
+      if (typeof profilePictureUrl === 'string' && profilePictureUrl.startsWith('data:')) {
+        finalPhotoUrl = (await saveBase64File(profilePictureUrl, 'profiles', { kind: 'image' })).url;
       }
 
       if (finalPhotoUrl) {
@@ -129,6 +130,7 @@ router.put('/profile', async (req: Request, res: Response) => {
             where: { id: existingNote.id },
             data: { content: JSON.stringify({ ...prev, profilePictureUrl: finalPhotoUrl }) },
           });
+          if (prev.profilePictureUrl !== finalPhotoUrl) await deleteStoredFiles([prev.profilePictureUrl]);
         } else {
           await prisma.note.create({
             data: {
@@ -161,7 +163,7 @@ router.put('/profile', async (req: Request, res: Response) => {
       data: { firstName, lastName, phone }
     });
   } catch (err: any) {
-    return res.status(500).json({ message: err.message });
+    return res.status(err.statusCode || 500).json({ message: err.message });
   }
 });
 
@@ -689,28 +691,7 @@ router.post('/tickets', async (req: Request, res: Response) => {
 
     const { subject, title, description, priority, photoUrls } = req.body;
 
-    let uploadedUrls: string[] = [];
-    if (Array.isArray(photoUrls) && photoUrls.length > 0) {
-      for (const item of photoUrls) {
-        if (typeof item === 'string') {
-          if (item.startsWith('http://') || item.startsWith('https://')) {
-            uploadedUrls.push(item);
-          } else if (item.startsWith('data:')) {
-            try {
-              const cloudRes = await uploadBase64Image(item, 'horizex_maintenance_tickets');
-              if (cloudRes?.url) {
-                uploadedUrls.push(cloudRes.url);
-              } else {
-                uploadedUrls.push(item);
-              }
-            } catch (err: any) {
-              console.warn('Ticket attachment upload error:', err?.message || err);
-              uploadedUrls.push(item);
-            }
-          }
-        }
-      }
-    }
+    const uploadedUrls = await saveMediaList(photoUrls, 'tickets');
 
     const rawPriority = (priority || 'Medium').toString().toUpperCase();
     const cleanPriority = rawPriority === 'EMERGENCY' ? 'EMERGENCY' : (rawPriority === 'HIGH' || rawPriority === 'URGENT') ? 'HIGH' : (rawPriority === 'LOW' ? 'LOW' : 'MEDIUM');
@@ -752,7 +733,7 @@ router.post('/tickets', async (req: Request, res: Response) => {
       photoUrls: uploadedUrls
     });
   } catch (err: any) {
-    return res.status(500).json({ message: err.message });
+    return res.status(err.statusCode || 500).json({ message: err.message });
   }
 });
 
@@ -922,8 +903,8 @@ router.get('/documents', async (req: Request, res: Response) => {
     });
 
     const formatted = dbDocs.map(d => {
-      const isCloudinary = d.fileUrl && d.fileUrl.startsWith('http');
-      const docUrl = isCloudinary ? d.fileUrl : `/api/tenant/documents/${d.id}/download`;
+      const isExternalUrl = d.fileUrl && d.fileUrl.startsWith('http');
+      const docUrl = isExternalUrl ? d.fileUrl : `/api/tenant/documents/${d.id}/download`;
       return {
         id: d.id,
         name: d.name,
@@ -977,6 +958,11 @@ router.get('/documents/:id/download', async (req: Request, res: Response) => {
       }
     }
 
+    if (isStoredFile(doc.fileUrl)) {
+      if (sendStoredFile(res, doc.fileUrl, doc.name, disposition)) return;
+      return res.status(404).json({ message: 'File not found' });
+    }
+
     return res.redirect(doc.fileUrl || '#');
   } catch (err: any) {
     return res.status(500).json({ message: err.message });
@@ -992,19 +978,11 @@ router.post('/documents', async (req: Request, res: Response) => {
     const { name, type, fileUrl, fileName, fileSize, expiryDate } = req.body;
 
     let finalFileUrl = fileUrl || null;
-    if (finalFileUrl && typeof finalFileUrl === 'string' && finalFileUrl.startsWith('data:')) {
-      try {
-        const cloudRes = await uploadBase64Image(finalFileUrl, `horizex_documents/tenants/${tenant.id}`);
-        if (!cloudRes?.url) {
-          return res.status(500).json({ message: 'Cloudinary upload did not return a URL.' });
-        }
-        finalFileUrl = cloudRes.url;
-      } catch (err: any) {
-        console.error('Tenant portal Cloudinary upload failed:', err?.message || err);
-        return res.status(500).json({
-          message: err?.message || 'Failed to upload document to Cloudinary.',
-        });
-      }
+    if (isStoredFile(finalFileUrl)) {
+      return res.status(400).json({ message: 'Please upload the file again.' });
+    }
+    if (typeof finalFileUrl === 'string' && finalFileUrl.startsWith('data:')) {
+      finalFileUrl = (await saveBase64File(finalFileUrl, `documents/tenants/${tenant.id}`, { fileName: fileName || name })).url;
     }
     if (!finalFileUrl) {
       return res.status(400).json({ message: 'Document file is required.' });
@@ -1027,8 +1005,8 @@ router.post('/documents', async (req: Request, res: Response) => {
       }
     });
 
-    const isCloudinary = doc.fileUrl && doc.fileUrl.startsWith('http');
-    const docUrl = isCloudinary ? doc.fileUrl : `/api/tenant/documents/${doc.id}/download`;
+    const isExternalUrl = doc.fileUrl && doc.fileUrl.startsWith('http');
+    const docUrl = isExternalUrl ? doc.fileUrl : `/api/tenant/documents/${doc.id}/download`;
 
     return res.status(201).json({
       success: true,
@@ -1044,7 +1022,7 @@ router.post('/documents', async (req: Request, res: Response) => {
       }
     });
   } catch (err: any) {
-    return res.status(500).json({ message: err.message });
+    return res.status(err.statusCode || 500).json({ message: err.message });
   }
 });
 
@@ -1086,8 +1064,8 @@ router.get('/insurance', async (req: Request, res: Response) => {
       const endDate = meta.endDate || (insuranceDoc.expiryDate ? insuranceDoc.expiryDate.toISOString().split('T')[0] : (activeLease?.endDate ? new Date(activeLease.endDate).toISOString().split('T')[0] : null));
       const isExpired = endDate && new Date(endDate) < new Date();
 
-      const isCloudinary = insuranceDoc.fileUrl && insuranceDoc.fileUrl.startsWith('http');
-      const docUrl = isCloudinary ? insuranceDoc.fileUrl : (insuranceDoc.fileUrl ? `/api/tenant/documents/${insuranceDoc.id}/download` : null);
+      const isExternalUrl = insuranceDoc.fileUrl && insuranceDoc.fileUrl.startsWith('http');
+      const docUrl = isExternalUrl ? insuranceDoc.fileUrl : (insuranceDoc.fileUrl ? `/api/tenant/documents/${insuranceDoc.id}/download` : null);
 
       return res.json({
         id: insuranceDoc.id,
@@ -1135,19 +1113,11 @@ router.post('/insurance', async (req: Request, res: Response) => {
     };
 
     let finalFileUrl = fileUrl || null;
-    if (finalFileUrl && typeof finalFileUrl === 'string' && finalFileUrl.startsWith('data:')) {
-      try {
-        const cloudRes = await uploadBase64Image(finalFileUrl, `horizex_documents/tenants/${tenant.id}/insurance`);
-        if (!cloudRes?.url) {
-          return res.status(500).json({ message: 'Cloudinary upload did not return a URL.' });
-        }
-        finalFileUrl = cloudRes.url;
-      } catch (err: any) {
-        console.error('Tenant portal insurance Cloudinary upload failed:', err?.message || err);
-        return res.status(500).json({
-          message: err?.message || 'Failed to upload insurance document to Cloudinary.',
-        });
-      }
+    if (isStoredFile(finalFileUrl)) {
+      return res.status(400).json({ message: 'Please upload the file again.' });
+    }
+    if (typeof finalFileUrl === 'string' && finalFileUrl.startsWith('data:')) {
+      finalFileUrl = (await saveBase64File(finalFileUrl, `documents/tenants/${tenant.id}/insurance`, { fileName: fileName || 'Insurance_Policy' })).url;
     }
 
     const propertyId = activeLease?.unit?.propertyId || (tenant as any).propertyId || null;
@@ -1180,8 +1150,8 @@ router.post('/insurance', async (req: Request, res: Response) => {
       }
     });
 
-    const isCloudinary = doc.fileUrl && doc.fileUrl.startsWith('http');
-    const docUrl = isCloudinary ? doc.fileUrl : (doc.fileUrl ? `/api/tenant/documents/${doc.id}/download` : null);
+    const isExternalUrl = doc.fileUrl && doc.fileUrl.startsWith('http');
+    const docUrl = isExternalUrl ? doc.fileUrl : (doc.fileUrl ? `/api/tenant/documents/${doc.id}/download` : null);
 
     return res.json({
       success: true,
@@ -1194,7 +1164,7 @@ router.post('/insurance', async (req: Request, res: Response) => {
       }
     });
   } catch (err: any) {
-    return res.status(500).json({ message: err.message });
+    return res.status(err.statusCode || 500).json({ message: err.message });
   }
 });
 

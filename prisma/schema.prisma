@@ -348,7 +348,7 @@ model MoveInspection {
   inspectionDate  DateTime @default(now())
   inspectorName   String
   checklistJson   Json     // Condition ratings per room
-  mediaUrls       String[] // Cloudinary photo URLs
+  mediaUrls       String[] // Photo paths (uploads folder)
   signedByTenant  Boolean  @default(false)
 }
 
@@ -484,7 +484,7 @@ model MaintenanceTicket {
   description String
   priority    Priority      @default(MEDIUM)
   status      TicketStatus  @default(SUBMITTED)
-  photoUrls   String[]      // Cloudinary photo URLs
+  photoUrls   String[]      // Photo paths (uploads folder)
   resolvedAt  DateTime?
   resolutionNote String?
   createdAt   DateTime      @default(now())
@@ -521,7 +521,7 @@ model TalCase {
   filingDate     DateTime
   amountClaimed  Decimal     @db.Decimal(10, 2)
   status         TalStatus   @default(DRAFTED)
-  evidenceUrls   String[]    // Locked Cloudinary PDF / Image URLs
+  evidenceUrls   String[]    // Evidence file paths (uploads folder)
   events         CaseEvent[]
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt

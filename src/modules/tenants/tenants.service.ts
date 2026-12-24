@@ -1,3 +1,4 @@
+import { isStoredFile } from '../../config/storage';
 import { prisma } from '../../config/db';
 import crypto from 'crypto';
 import { AppError } from '../../middlewares/errorHandler';
@@ -248,7 +249,7 @@ export class TenantsService {
         endDate: meta.endDate || (ins.expiryDate ? ins.expiryDate.toISOString().split('T')[0] : ''),
         status: meta.status || 'Active',
         document: ins.name,
-        documentUrl: ins.fileUrl,
+        documentUrl: isStoredFile(ins.fileUrl) ? `/api/admin/documents/${ins.id}/download` : ins.fileUrl,
         uploadedDocumentId: ins.id,
       };
     });
@@ -260,7 +261,7 @@ export class TenantsService {
         id: d.id,
         name: d.name,
         type: d.type,
-        fileUrl: d.fileUrl,
+        fileUrl: isStoredFile(d.fileUrl) ? `/api/admin/documents/${d.id}/download` : d.fileUrl,
         fileSize: d.fileSize,
         mimeType: d.mimeType,
         expiryDate: d.expiryDate,

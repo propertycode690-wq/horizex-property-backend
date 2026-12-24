@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { DocumentsService } from './documents.service';
 import { sendSuccess } from '../../utils/apiResponse.util';
-import { uploadBase64Image } from '../../config/cloudinary';
+import { deleteStoredFiles, isStoredFile, saveBase64File, sendStoredFile } from '../../config/storage';
 import { prisma } from '../../config/db';
 
 export const getDocuments = async (req: Request, res: Response, next: NextFunction) => {
@@ -24,6 +24,7 @@ export const getDocuments = async (req: Request, res: Response, next: NextFuncti
 };
 
 export const uploadDocument = async (req: Request, res: Response, next: NextFunction) => {
+  let storedUrl: string | null = null;
   try {
     let links: any[] = [];
     if (req.body.links) {
@@ -40,8 +41,13 @@ export const uploadDocument = async (req: Request, res: Response, next: NextFunc
     let fileUrl = req.body.fileUrl || null;
     const fileBase64 = req.body.fileBase64 || (typeof fileUrl === 'string' && fileUrl.startsWith('data:') ? fileUrl : null);
 
-    // Resolve Cloudinary folder based on linked entity (tenant -> property -> unit -> admin)
-    let targetFolder = 'horizex_documents/admin';
+    // A file already on this server belongs to another record and cannot be re-linked by URL
+    if (isStoredFile(fileUrl)) {
+      return res.status(400).json({ success: false, message: 'Please upload the file again.' });
+    }
+
+    // Resolve upload folder based on linked entity (tenant -> property -> unit -> admin)
+    let targetFolder = 'documents/admin';
     const tenantLink = links.find((l: any) => l && (l.entityType === 'USER' || l.entityType === 'TENANT') && l.entityId);
     const leaseLink = links.find((l: any) => l && l.entityType === 'LEASE' && l.entityId);
     const propertyLink = links.find((l: any) => l && l.entityType === 'PROPERTY' && l.entityId);
@@ -49,36 +55,25 @@ export const uploadDocument = async (req: Request, res: Response, next: NextFunc
 
     if (tenantLink?.entityId) {
       targetFolder = req.body.type === 'Insurance'
-        ? `horizex_documents/tenants/${tenantLink.entityId}/insurance`
-        : `horizex_documents/tenants/${tenantLink.entityId}`;
+        ? `documents/tenants/${tenantLink.entityId}/insurance`
+        : `documents/tenants/${tenantLink.entityId}`;
     } else if (leaseLink?.entityId) {
       const lease = await prisma.lease.findUnique({ where: { id: leaseLink.entityId }, select: { tenantId: true } }).catch(() => null);
       if (lease?.tenantId) {
-        targetFolder = `horizex_documents/tenants/${lease.tenantId}`;
+        targetFolder = `documents/tenants/${lease.tenantId}`;
       } else {
-        targetFolder = `horizex_documents/leases/${leaseLink.entityId}`;
+        targetFolder = `documents/leases/${leaseLink.entityId}`;
       }
     } else if (propertyLink?.entityId) {
-      targetFolder = `horizex_documents/properties/${propertyLink.entityId}`;
+      targetFolder = `documents/properties/${propertyLink.entityId}`;
     } else if (unitLink?.entityId) {
-      targetFolder = `horizex_documents/units/${unitLink.entityId}`;
+      targetFolder = `documents/units/${unitLink.entityId}`;
     }
 
-    // Require real Cloudinary upload when fileBase64 is provided (no base64 DB fallback)
     if (fileBase64) {
-      try {
-        const cloudRes = await uploadBase64Image(fileBase64, targetFolder);
-        if (!cloudRes?.url) {
-          return res.status(500).json({ success: false, message: 'Cloudinary upload did not return a URL.' });
-        }
-        fileUrl = cloudRes.url;
-      } catch (cloudErr: any) {
-        console.error('Cloudinary upload error:', cloudErr?.message || cloudErr);
-        return res.status(500).json({
-          success: false,
-          message: cloudErr?.message || 'Failed to upload document to Cloudinary.',
-        });
-      }
+      const saved = await saveBase64File(fileBase64, targetFolder, { fileName: req.body.name });
+      fileUrl = saved.url;
+      storedUrl = saved.url;
     }
 
     const doc = await DocumentsService.createDocument({
@@ -94,6 +89,7 @@ export const uploadDocument = async (req: Request, res: Response, next: NextFunc
 
     return sendSuccess(res, doc, 201);
   } catch (err) {
+    if (storedUrl) await deleteStoredFiles([storedUrl]);
     return next(err);
   }
 };
@@ -138,7 +134,13 @@ export const downloadDocument = async (req: Request, res: Response, next: NextFu
     const { id } = req.params;
     const doc = await DocumentsService.getDocumentById(id);
 
-    // If document has a remote Cloudinary URL, redirect directly to it
+    const requestedDisposition = req.query.disposition === 'inline' ? 'inline' : 'attachment';
+    if (isStoredFile(doc?.fileUrl)) {
+      if (doc.isActive !== false && sendStoredFile(res, doc.fileUrl, doc.name, requestedDisposition)) return;
+      return res.status(404).json({ success: false, message: 'File not found' });
+    }
+
+    // If document has an external URL, redirect directly to it
     if (doc?.fileUrl && (doc.fileUrl.startsWith('http://') || doc.fileUrl.startsWith('https://'))) {
       return res.redirect(doc.fileUrl);
     }

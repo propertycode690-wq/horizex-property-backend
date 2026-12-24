@@ -7,7 +7,7 @@ import {
   TokenPayload,
 } from '../../utils/jwt.util';
 import { AppError } from '../../middlewares/errorHandler';
-import { uploadBase64Image } from '../../config/cloudinary';
+import { deleteStoredFiles, saveBase64File } from '../../config/storage';
 
 // In-memory cache for profile fields not stored in Prisma schema
 const profileExtras: Record<string, any> = {};
@@ -226,18 +226,9 @@ export class AuthService {
       }
     }
 
-    // Cloudinary upload with safe fallback for dummy credentials
     let finalPhotoUrl = data.profilePictureUrl;
-    if (data.profilePictureUrl && typeof data.profilePictureUrl === 'string' && data.profilePictureUrl.startsWith('data:image/')) {
-      try {
-        const cloudRes = await uploadBase64Image(data.profilePictureUrl, 'horizex_profiles');
-        if (cloudRes?.url) {
-          finalPhotoUrl = cloudRes.url;
-        }
-      } catch (cloudErr: any) {
-        console.warn('Cloudinary upload notice (fallback active until credentials provided):', cloudErr?.message || cloudErr);
-        finalPhotoUrl = data.profilePictureUrl;
-      }
+    if (typeof data.profilePictureUrl === 'string' && data.profilePictureUrl.startsWith('data:')) {
+      finalPhotoUrl = (await saveBase64File(data.profilePictureUrl, 'profiles', { kind: 'image' })).url;
     }
 
     // Load existing database-persisted extras
@@ -283,7 +274,11 @@ export class AuthService {
       console.warn('Note extras database persistence notice:', dbErr?.message);
     }
 
+    const previousPhotoUrl = existingExtraDb.profilePictureUrl;
     profileExtras[userId] = extrasToSave;
+    if (previousPhotoUrl && previousPhotoUrl !== extrasToSave.profilePictureUrl) {
+      await deleteStoredFiles([previousPhotoUrl]);
+    }
 
     const fullName = `${updatedUser.firstName || ''} ${updatedUser.lastName || ''}`.trim();
     return {
