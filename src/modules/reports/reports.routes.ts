@@ -18,7 +18,7 @@ router.use(authenticate);
 // Rent Roll Endpoints
 router.get(
   '/rent-roll',
-  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'OWNER', 'ADMIN'),
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'OWNER', 'COWORKER', 'ADMIN'),
   getAdminRentRoll
 );
 
@@ -31,19 +31,19 @@ router.put(
 // Custom Report Builder Queries
 router.get(
   '/custom-builder',
-  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'ADMIN'),
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'COWORKER', 'ADMIN'),
   getCustomReport
 );
 router.post(
   '/custom-builder',
-  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'ADMIN'),
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'COWORKER', 'ADMIN'),
   getCustomReport
 );
 
 // Report Templates
 router.get(
   '/templates',
-  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'ADMIN'),
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'COWORKER', 'ADMIN'),
   getReportTemplates
 );
 router.post(
@@ -60,12 +60,12 @@ router.delete(
 // Audit Logs
 router.get(
   '/audit-logs',
-  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'ADMIN'),
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'COWORKER', 'ADMIN'),
   getReportAuditLogs
 );
 router.post(
   '/audit-logs',
-  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'ADMIN'),
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'COWORKER', 'ADMIN'),
   logReportAudit
 );
 

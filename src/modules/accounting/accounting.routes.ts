@@ -57,7 +57,7 @@ router.get(
 
 router.get(
   '/invoices',
-  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'TENANT', 'OWNER'),
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'TENANT', 'OWNER', 'COWORKER', 'ADMIN'),
   listInvoices
 );
 

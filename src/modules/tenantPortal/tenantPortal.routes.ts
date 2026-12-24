@@ -1334,19 +1334,22 @@ router.get('/reports/:type/download', async (req: Request, res: Response) => {
     const isPayment = type === 'payment_history';
 
     if (isPayment) {
-      const payments = await prisma.payment.findMany({
+      const allPayments = await prisma.payment.findMany({
         where: { tenantId: tenant.id },
         include: { invoice: true },
         orderBy: { paidAt: 'desc' }
       });
+      const payments = allPayments.filter(
+        (p: any) => !['FAILED', 'REFUNDED', 'CANCELLED'].includes(String(p.status || '').toUpperCase())
+      );
 
       let csv = 'Payment Date,Receipt / Invoice #,Payment Method,Amount,Status\n';
-      payments.forEach(p => {
-        const d = new Date(p.paidAt).toLocaleDateString('en-CA');
+      payments.forEach((p: any) => {
+        const d = new Date(p.paidAt).toLocaleDateString('en-CA', { timeZone: 'UTC' });
         const inv = p.invoice?.invoiceNumber || p.referenceId || `PAY-${p.id.slice(0, 8).toUpperCase()}`;
         const m = p.paymentMethod === 'INTERAC_E_TRANSFER' ? 'Interac e-Transfer' : p.paymentMethod === 'BANK_TRANSFER' ? 'Bank Transfer' : 'Online Payment';
         const a = Number(p.amount).toFixed(2);
-        csv += `"${d}","${inv}","${m}",${a},"Completed"\n`;
+        csv += `"${d}","${inv}","${m}",${a},"${p.status || 'Completed'}"\n`;
       });
 
       res.setHeader('Content-Type', 'text/csv');
@@ -1360,9 +1363,9 @@ router.get('/reports/:type/download', async (req: Request, res: Response) => {
 
       let csv = 'Due Date,Invoice #,Billing Month,Amount Due,Amount Paid,Balance,Status\n';
       invoices.forEach(inv => {
-        const d = new Date(inv.dueDate).toLocaleDateString('en-CA');
+        const d = new Date(inv.dueDate).toLocaleDateString('en-CA', { timeZone: 'UTC' });
         const num = inv.invoiceNumber || `INV-${inv.id.slice(0, 8).toUpperCase()}`;
-        const month = new Date(inv.dueDate).toLocaleDateString('en-CA', { month: 'long', year: 'numeric' });
+        const month = new Date(inv.dueDate).toLocaleDateString('en-CA', { month: 'long', year: 'numeric', timeZone: 'UTC' });
         const due = Number(inv.amountDue).toFixed(2);
         const paid = Number(inv.amountPaid).toFixed(2);
         const bal = Math.max(0, Number(inv.amountDue) - Number(inv.amountPaid)).toFixed(2);
