@@ -899,6 +899,16 @@ export class AccountingService {
     }
 
     const isCredit = data.type === 'DEPOSIT' || data.type === 'ADJUSTMENT';
+    if (!Number.isFinite(Number(data.amount)) || Number(data.amount) <= 0) {
+      throw new AppError('Transaction amount must be greater than zero', 400, 'INVALID_AMOUNT');
+    }
+    if (!isCredit && Number(account.balance) < Number(data.amount)) {
+      throw new AppError(
+        `Insufficient funds in "${account.accountName}". Available balance: $${Number(account.balance).toFixed(2)}`,
+        400,
+        'INSUFFICIENT_FUNDS'
+      );
+    }
     const txDate = data.transactionDate ? new Date(data.transactionDate) : new Date();
 
     const result = await prisma.$transaction(async (tx) => {
@@ -965,6 +975,16 @@ export class AccountingService {
     }
     if (!toAcc) {
       throw new AppError('Destination bank account not found', 404, 'DEST_ACCOUNT_NOT_FOUND');
+    }
+    if (!Number.isFinite(Number(data.amount)) || Number(data.amount) <= 0) {
+      throw new AppError('Transfer amount must be greater than zero', 400, 'INVALID_AMOUNT');
+    }
+    if (Number(fromAcc.balance) < Number(data.amount)) {
+      throw new AppError(
+        `Insufficient funds in "${fromAcc.accountName}". Available balance: $${Number(fromAcc.balance).toFixed(2)}`,
+        400,
+        'INSUFFICIENT_FUNDS'
+      );
     }
 
     const transferGroupId = crypto.randomUUID();
@@ -1060,6 +1080,13 @@ export class AccountingService {
     }
 
     const difference = Math.round((data.statementBalance - data.clearedBalance) * 100) / 100;
+    if (Math.abs(difference) >= 0.01) {
+      throw new AppError(
+        `Reconciliation cannot be completed with a mismatch of $${difference.toFixed(2)}. Statement balance and cleared balance must match.`,
+        400,
+        'RECONCILIATION_MISMATCH'
+      );
+    }
     const txIds = Array.isArray(data.transactionIds) ? data.transactionIds : [];
 
     const reconciliation = await prisma.$transaction(async (tx) => {

@@ -610,6 +610,31 @@ export class PayrollService {
     const adminId = await PayrollService.getSystemAdminId();
     const runId = data.id || `pay-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
 
+    if (data.employeeId && data.payrollMonth) {
+      const existingNotes = await prisma.note.findMany({
+        where: { targetType: 'PAYROLL_RUN' },
+      });
+      const dup = existingNotes.some((n) => {
+        try {
+          const p = JSON.parse(n.content);
+          return (
+            String(p.employeeId) === String(data.employeeId) &&
+            String(p.payrollMonth) === String(data.payrollMonth) &&
+            String(p.status || '').toLowerCase() !== 'rejected'
+          );
+        } catch {
+          return false;
+        }
+      });
+      if (dup) {
+        throw new AppError(
+          `Payroll run already exists for this employee in ${data.payrollMonth}`,
+          400,
+          'DUPLICATE_PAYROLL_RUN'
+        );
+      }
+    }
+
     const emp = await PayrollService.resolveEmployee(data.employeeId);
     const runRecord = {
       ...data,
@@ -753,8 +778,34 @@ export class PayrollService {
         return Math.floor((clampedEnd.getTime() - clampedStart.getTime()) / (1000 * 60 * 60 * 24)) + 1;
       };
 
+      // Count Sundays (weekly offs) in the target month
+      let weeklyOffDays = 0;
+      for (let d = 1; d <= monthDays; d++) {
+        const dt = new Date(Date.UTC(yearNum, monthIdx, d));
+        if (dt.getUTCDay() === 0) weeklyOffDays += 1;
+      }
+
+      // Check existing runs for this month to prevent duplicates
+      const existingMonthRuns = await prisma.note.findMany({
+        where: { targetType: 'PAYROLL_RUN' },
+      });
+      const existingEmployeeIds = new Set<string>();
+      existingMonthRuns.forEach((n) => {
+        try {
+          const p = JSON.parse(n.content);
+          if (
+            String(p.payrollMonth) === String(targetMonth) &&
+            String(p.status || '').toLowerCase() !== 'rejected' &&
+            p.employeeId
+          ) {
+            existingEmployeeIds.add(String(p.employeeId));
+          }
+        } catch {}
+      });
+
       for (let i = 0; i < users.length; i++) {
         const u = users[i];
+        if (existingEmployeeIds.has(String(u.id))) continue;
         const meta = metaMap.get(u.id) || {};
         if (meta.status === 'Inactive' || meta.status === 'INACTIVE') continue;
 
@@ -782,7 +833,13 @@ export class PayrollService {
             }
           });
 
-        const payableDays = Math.min(monthDays, presentDays + paidLeaveDays);
+        // If no attendance clock logs exist for this employee, treat as salaried (full month minus unpaid leaves);
+        // otherwise include weekly offs + present days + paid leaves.
+        const maxPayable = Math.max(0, monthDays - unpaidLeaveDays);
+        const payableDays =
+          presentDays === 0
+            ? maxPayable
+            : Math.min(maxPayable, presentDays + weeklyOffDays + paidLeaveDays);
         const perDayRate = monthDays > 0 ? basicSalary / monthDays : 0;
         const netSalary = Math.round(perDayRate * payableDays * 100) / 100;
         const deductions = Math.max(0, Math.round((basicSalary - netSalary) * 100) / 100);
@@ -916,6 +973,13 @@ export class PayrollService {
     if (!hit) throw new AppError('Payroll run not found', 404, 'PAYROLL_RUN_NOT_FOUND');
 
     const parsed = JSON.parse(hit.content);
+    if (String(parsed.status || '').toLowerCase() !== 'approved') {
+      throw new AppError(
+        `Payroll run must be Approved before marking as Paid (current status: ${parsed.status || 'Pending'})`,
+        400,
+        'PAYROLL_NOT_APPROVED'
+      );
+    }
     const updated = {
       ...parsed,
       status: 'Rejected',
@@ -947,6 +1011,13 @@ export class PayrollService {
     if (!hit) throw new AppError('Payroll run not found', 404, 'PAYROLL_RUN_NOT_FOUND');
 
     const parsed = JSON.parse(hit.content);
+    if (String(parsed.status || '').toLowerCase() !== 'approved') {
+      throw new AppError(
+        `Payroll run must be Approved before marking as Paid (current status: ${parsed.status || 'Pending'})`,
+        400,
+        'PAYROLL_NOT_APPROVED'
+      );
+    }
     const updated = {
       ...parsed,
       status: 'Paid',
@@ -979,6 +1050,13 @@ export class PayrollService {
     if (!hit) throw new AppError('Payroll run not found', 404, 'PAYROLL_RUN_NOT_FOUND');
 
     const parsed = JSON.parse(hit.content);
+    if (String(parsed.status || '').toLowerCase() !== 'approved') {
+      throw new AppError(
+        `Payroll run must be Approved before marking as Paid (current status: ${parsed.status || 'Pending'})`,
+        400,
+        'PAYROLL_NOT_APPROVED'
+      );
+    }
     const updated = {
       ...parsed,
       receiptFile,
