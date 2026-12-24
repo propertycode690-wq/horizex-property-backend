@@ -805,20 +805,8 @@ router.get('/vehicles', async (req: Request, res: Response) => {
 
 router.post('/vehicles', async (req: Request, res: Response) => {
   try {
-    let tenant: any = await getTenantFromUser(req.user?.userId);
-    if (!tenant) {
-      tenant = await prisma.tenant.findFirst({
-        where: { isActive: true },
-        include: {
-          company: true,
-          leases: {
-            where: { isActive: true },
-            include: { unit: true },
-            orderBy: { startDate: 'desc' }
-          }
-        }
-      });
-    }
+    const tenant: any = await getTenantFromUser(req.user?.userId);
+    if (!tenant) return res.status(404).json({ message: 'Tenant record not found' });
 
     if (!tenant) return res.status(404).json({ message: 'Tenant record not found' });
 
@@ -896,10 +884,7 @@ router.post('/vehicles', async (req: Request, res: Response) => {
 
 router.delete('/vehicles/:id', async (req: Request, res: Response) => {
   try {
-    let tenant: any = await getTenantFromUser(req.user?.userId);
-    if (!tenant) {
-      tenant = await prisma.tenant.findFirst({ where: { isActive: true } });
-    }
+    const tenant: any = await getTenantFromUser(req.user?.userId);
     if (!tenant) return res.status(404).json({ message: 'Tenant not found' });
 
     await prisma.vehicle.deleteMany({
@@ -1342,21 +1327,7 @@ router.get('/reports', async (req: Request, res: Response) => {
 
 router.get('/reports/:type/download', async (req: Request, res: Response) => {
   try {
-    let tenant: any = await getTenantFromUser(req.user?.userId);
-    if (!tenant) {
-      tenant = await prisma.tenant.findFirst({
-        where: { isActive: true },
-        include: {
-          company: true,
-          leases: {
-            where: { isActive: true },
-            include: { unit: { include: { property: true } } },
-            orderBy: { startDate: 'desc' }
-          }
-        }
-      });
-    }
-
+    const tenant: any = await getTenantFromUser(req.user?.userId);
     if (!tenant) return res.status(404).json({ message: 'Tenant record not found' });
 
     const { type } = req.params;
@@ -1496,12 +1467,6 @@ router.post('/messages', async (req: Request, res: Response) => {
     }
 
     if (!tenant) {
-      tenant = await prisma.tenant.findFirst({
-        where: { isActive: true },
-      });
-    }
-
-    if (!tenant) {
       return res.status(404).json({ message: 'Tenant record not found' });
     }
 
@@ -1553,10 +1518,8 @@ router.post('/messages', async (req: Request, res: Response) => {
 
 router.post('/messages/read', async (req: Request, res: Response) => {
   try {
-    let tenant: any = await getTenantFromUser(req.user?.userId);
-    if (!tenant) {
-      tenant = await prisma.tenant.findFirst({ where: { isActive: true } });
-    }
+    const tenant: any = await getTenantFromUser(req.user?.userId);
+    if (!tenant) return res.status(404).json({ message: 'Tenant record not found' });
     if (tenant) {
       await prisma.communicationMessage.updateMany({
         where: {

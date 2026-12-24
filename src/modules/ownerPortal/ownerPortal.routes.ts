@@ -20,16 +20,9 @@ async function getOwnerPropertyIds(req: Request): Promise<string[]> {
   if (!targetOwnerId) return [];
 
   // Query database for properties where ownerId matches
-  let rows = await prisma.$queryRaw<Array<{ id: string }>>`
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM "Property" WHERE "isActive" = true AND "ownerId" = ${targetOwnerId}
   `;
-
-  if (rows.length === 0 && req.headers['x-owner-id'] && req.headers['x-owner-id'] !== targetOwnerId) {
-    const fallbackId = String(req.headers['x-owner-id']);
-    rows = await prisma.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM "Property" WHERE "isActive" = true AND "ownerId" = ${fallbackId}
-    `;
-  }
 
   return rows.map((r) => r.id);
 }
@@ -968,9 +961,16 @@ router.get('/reports', async (req: Request, res: Response) => {
               id: `inv-${inv.id}`,
               property: p.name,
               date: invDate.toISOString().split('T')[0],
-              type: inv.category === 'RENT' ? 'RENT PAYMENT' : (inv.category || 'PAYMENT'),
+              type:
+                amtPaid > 0
+                  ? inv.category === 'RENT'
+                    ? 'RENT PAYMENT'
+                    : inv.category || 'PAYMENT'
+                  : inv.category === 'RENT'
+                  ? 'RENT INVOICE (UNPAID)'
+                  : `${inv.category || 'CHARGE'} (UNPAID)`,
               category: `${inv.category || 'Charge'} (Unit ${u.unitNumber})`,
-              amount: amtPaid > 0 ? amtPaid : amtDue,
+              amount: amtPaid,
               gross: amtDue,
               deductions: Math.max(0, amtDue - amtPaid),
               net: amtPaid,
