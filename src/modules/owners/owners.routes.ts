@@ -1,10 +1,9 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcrypt';
-import crypto from 'crypto';
 import { prisma } from '../../config/db';
 import { authenticate } from '../../middlewares/auth.middleware';
 import { authorizeRoles } from '../../middlewares/rbac.middleware';
-import { sendMail } from '../../utils/mailer.util';
+import { sendPortalInviteEmail } from '../../utils/mailer.util';
 
 const router = Router();
 router.use(authenticate);
@@ -92,6 +91,15 @@ router.post(
         },
       });
 
+      await sendPortalInviteEmail({
+        recipientId: user.id,
+        recipientType: 'OWNER',
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        password: password.trim(),
+      });
+
       return res.status(201).json({
         success: true,
         message: 'Owner created successfully',
@@ -176,6 +184,7 @@ router.post(
     try {
       const { id } = req.params;
       const methods: string[] = req.body.methods || ['email', 'sms'];
+      const rawPassword = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
 
       const owner = await prisma.user.findUnique({
         where: { id },
@@ -184,6 +193,14 @@ router.post(
 
       if (!owner) {
         return res.status(404).json({ success: false, message: 'Owner not found' });
+      }
+
+      if (rawPassword) {
+        const passwordHash = await bcrypt.hash(rawPassword, 10);
+        await prisma.user.update({
+          where: { id: owner.id },
+          data: { passwordHash },
+        });
       }
 
       const results = {
@@ -195,39 +212,17 @@ router.post(
         if (!owner.email) {
           results.email.error = 'Valid email address missing';
         } else {
-          const logId = `elog-${crypto.randomUUID().slice(0, 8)}`;
-          const subject = 'Welcome to Horizex - Owner Portal Invitation';
-          const html = `<p>Dear ${owner.firstName || 'Owner'},</p><p>You have been invited to the Horizex Owner Portal. Login with your registered email: <b>${owner.email}</b> to review properties and financial statements.</p>`;
-          let emailStatus: 'SENT' | 'FAILED' = 'SENT';
-
-          try {
-            await sendMail({ to: owner.email, subject, html });
-            results.email.success = true;
-          } catch (e: any) {
-            emailStatus = 'FAILED';
-            results.email.error = e?.message || 'Failed to send email';
-          }
-
-          try {
-            await prisma.$executeRawUnsafe(`
-              INSERT INTO "EmailLog" (
-                "id", "subject", "body", "recipient", "recipientName", "recipientUserId",
-                "recipientType", "status", "hasAttachments", "attachmentNames",
-                "sentAt", "createdAt"
-              )
-              VALUES ($1, $2, $3, $4, $5, $6, 'OWNER', $7, FALSE, '[]'::jsonb, NOW(), NOW())
-            `,
-              logId,
-              subject,
-              html,
-              owner.email,
-              `${owner.firstName} ${owner.lastName}`.trim(),
-              owner.id,
-              emailStatus
-            );
-          } catch {
-            // EmailLog table write is best-effort
-          }
+          results.email = {
+            attempted: true,
+            ...(await sendPortalInviteEmail({
+              recipientId: owner.id,
+              recipientType: 'OWNER',
+              email: owner.email,
+              firstName: owner.firstName,
+              lastName: owner.lastName,
+              password: rawPassword || undefined,
+            })),
+          };
         }
       }
 

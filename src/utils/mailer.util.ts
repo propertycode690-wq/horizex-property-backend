@@ -1,4 +1,6 @@
 import fs from 'fs';
+import crypto from 'crypto';
+import { prisma } from '../config/db';
 
 export interface SendMailOptions {
   to: string;
@@ -72,4 +74,77 @@ export async function sendMail(options: SendMailOptions): Promise<{ messageId: s
   }
 
   return { messageId: data.messageId || '' };
+}
+
+export interface PortalInviteOptions {
+  recipientId: string;
+  recipientType: 'TENANT' | 'OWNER';
+  email: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  password?: string;
+  companyId?: string | null;
+}
+
+/**
+ * Sends a portal invitation email via Brevo and records an EmailLog entry.
+ */
+export async function sendPortalInviteEmail(
+  options: PortalInviteOptions
+): Promise<{ success: boolean; error: string | null }> {
+  const portalName = options.recipientType === 'OWNER' ? 'Horizex Owner Portal' : 'Horizex Resident Portal';
+  const portalUrl = `${(process.env.CORS_ORIGIN || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '')}/login`;
+  const subject = `Welcome to Horizex - ${options.recipientType === 'OWNER' ? 'Owner' : 'Resident'} Portal Invitation`;
+  const greetingName = options.firstName || (options.recipientType === 'OWNER' ? 'Owner' : 'Resident');
+  const fullName = `${options.firstName || ''} ${options.lastName || ''}`.trim() || greetingName;
+  const trimmedPassword = (options.password || '').trim();
+
+  const passwordHtml = trimmedPassword
+    ? `<p><b>Password:</b> ${trimmedPassword}</p><p style="font-size:12px;color:#64748b;">For security, please change your password after logging in.</p>`
+    : '';
+
+  const html = `
+    <p>Dear ${greetingName},</p>
+    <p>You have been invited to connect with the <b>${portalName}</b>.</p>
+    <p><b>Portal Link:</b> <a href="${portalUrl}">${portalUrl}</a></p>
+    <p><b>Email:</b> ${options.email}</p>
+    ${passwordHtml}
+  `.trim();
+
+  const logId = `elog-${crypto.randomUUID().slice(0, 8)}`;
+  let status: 'SENT' | 'FAILED' = 'SENT';
+  let error: string | null = null;
+
+  try {
+    await sendMail({ to: options.email, subject, html });
+  } catch (e: any) {
+    status = 'FAILED';
+    error = e?.message || 'Failed to send email';
+  }
+
+  try {
+    await prisma.$executeRawUnsafe(
+      `
+        INSERT INTO "EmailLog" (
+          "id", "subject", "body", "recipient", "recipientName", "recipientUserId",
+          "recipientType", "status", "hasAttachments", "attachmentNames",
+          "companyId", "sentAt", "createdAt"
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE, '[]'::jsonb, $9, NOW(), NOW())
+      `,
+      logId,
+      subject,
+      html,
+      options.email,
+      fullName,
+      options.recipientId,
+      options.recipientType,
+      status,
+      options.companyId || null
+    );
+  } catch (logErr) {
+    console.error('Error logging portal invite email:', logErr);
+  }
+
+  return { success: status === 'SENT', error };
 }
